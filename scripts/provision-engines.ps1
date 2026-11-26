@@ -1,4 +1,14 @@
 $ErrorActionPreference = 'Stop'
+# When Windows PowerShell 5.1 is started from PowerShell 7 (as `npm run` does on GitHub's
+# Windows runners), it inherits PowerShell 7's module paths and loads incompatible
+# modules (e.g. Expand-Archive, Get-FileHash fail). Use only the 5.1 module locations.
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    $env:PSModulePath = @(
+        (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules'),
+        (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules'),
+        (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules')
+    ) -join ';'
+}
 $taskBin = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\src-tauri\binaries'))
 New-Item -ItemType Directory -Force -Path $taskBin | Out-Null
 $taskHeaders = @{ 'User-Agent' = 'YTHub-build'; 'Accept' = 'application/vnd.github+json' }

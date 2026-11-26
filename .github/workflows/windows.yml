@@ -18,7 +18,9 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      # Windows PowerShell 5.1 as the parent shell keeps PowerShell 7 module paths out of the script.
       - run: npm run engines:install
+        shell: powershell
       - run: npm run build
       - run: npm run lint
       - run: npm test
