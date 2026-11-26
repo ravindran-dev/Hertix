@@ -7,12 +7,13 @@ import {
   LayoutGrid,
   Search,
   Library as LibraryIcon,
-  MoreHorizontal,
+  ListMusic,
+  PanelLeft,
+  FolderOpen,
   Download,
   History,
   Settings,
   Info,
-  Cloud,
   ArrowUpRight,
   X,
   CircleCheck,
@@ -29,6 +30,7 @@ import type {
   Diagnostics,
 } from "./types";
 import { MusicService, Player } from "./components/Player";
+import { useMusic } from "./stores/music";
 import LibraryPage, { PlayerSettings } from "./pages/Library";
 import Dashboard from "./pages/Dashboard";
 import DiscoverySearch from "./pages/Search";
@@ -50,12 +52,25 @@ export default function App() {
   useEffect(() => { const timer = window.setInterval(() => void synchronize(), 15000); return () => window.clearInterval(timer); }, []);
   const { db, page, navigate, error, message, clearError, notify, setDb } =
     useApp();
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("hertix-sidebar") === "collapsed");
+  const toggleSidebar = useCallback(() => setCollapsed((value) => {
+    localStorage.setItem("hertix-sidebar", value ? "expanded" : "collapsed");
+    return !value;
+  }), []);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === ",") {
         e.preventDefault();
         navigate("settings");
+      }
+      const typing = (e.target as HTMLElement)?.closest?.("input,textarea,select,[contenteditable=true]");
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+        const pages: Record<string, Page> = { "1": "dashboard", "2": "explore", "3": "library", "4": "playlists", "5": "downloads" };
+        if (pages[e.key]) { e.preventDefault(); navigate(pages[e.key]); return; }
+        if (e.key.toLowerCase() === "b") { e.preventDefault(); toggleSidebar(); return; }
+        if (e.key.toLowerCase() === "l") { e.preventDefault(); useMusic.setState((m) => ({ overlay: true, panel: true, lyricsView: !(m.overlay && m.lyricsView) })); return; }
+        if (!typing && e.key === "ArrowRight") { e.preventDefault(); useMusic.getState().next(); return; }
+        if (!typing && e.key === "ArrowLeft") { e.preventDefault(); useMusic.getState().next(-1); return; }
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
@@ -65,7 +80,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [navigate]);
+  }, [navigate, toggleSidebar]);
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   useEffect(() => {
@@ -80,14 +95,6 @@ export default function App() {
   const [close, setClose] = useState(false);
   const [setup, setSetup] = useState(false);
   const [loading, setLoading] = useState(desktop);
-  useEffect(() => {
-    if (!moreOpen) return;
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMoreOpen(false);
-    };
-    window.addEventListener("keydown", dismiss);
-    return () => window.removeEventListener("keydown", dismiss);
-  }, [moreOpen]);
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, [page]);
@@ -214,41 +221,60 @@ export default function App() {
   }, [db?.settings.theme]);
   const count = db?.jobs.filter((j) => active(j.status)).length || 0;
   const job = db?.jobs.find((j) => j.id === selected) || selectedJob;
-  const nav: { page: Page; label: string; Icon: typeof Download }[] = [
-    { page: "dashboard", label: "Home", Icon: Home },
-    { page: "explore", label: "Explore", Icon: LayoutGrid },
-    { page: "library", label: "Library", Icon: LibraryIcon },
-    { page: "search", label: "Search", Icon: Search },
+  const sections: { title: string; items: { page: Page; label: string; Icon: typeof Download; shortcut?: string }[] }[] = [
+    { title: "Listen", items: [
+      { page: "dashboard", label: "Home", Icon: Home, shortcut: "Ctrl+1" },
+      { page: "explore", label: "Explore", Icon: LayoutGrid, shortcut: "Ctrl+2" },
+      { page: "search", label: "Search", Icon: Search, shortcut: "Ctrl+F" },
+    ] },
+    { title: "Your music", items: [
+      { page: "library", label: "Library", Icon: LibraryIcon, shortcut: "Ctrl+3" },
+      { page: "playlists", label: "Playlists", Icon: ListMusic, shortcut: "Ctrl+4" },
+    ] },
+    { title: "Media", items: [
+      { page: "downloads", label: "Downloads", Icon: Download, shortcut: "Ctrl+5" },
+      { page: "history", label: "History", Icon: History },
+    ] },
   ];
+  const userName = account.user ? String(account.user.user_metadata?.display_name || account.user.user_metadata?.full_name || account.user.email || "Account") : "Sign in";
+  const avatar = account.user?.user_metadata?.avatar_url || account.user?.user_metadata?.picture;
   return (
-    <div className="app-shell">
+    <div className={`app-shell win-shell ${collapsed ? "sidebar-collapsed" : ""}`}>
       <MusicService />
-      <div className="main-shell">
-        <header className="topbar">
+      <aside className="win-sidebar" aria-label="Sidebar">
+        <div className="win-sidebar-head">
+          <button className="icon-button win-collapse" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={`${collapsed ? "Expand" : "Collapse"} sidebar (Ctrl+B)`} onClick={toggleSidebar}><PanelLeft size={18} /></button>
           <button className="desktop-brand" onClick={() => navigate("dashboard")} aria-label="Hertix Home">
-            <img src="/hertix-logo.png" alt="Hertix" />
+            <img src={collapsed ? "/hertix-symbol.png" : "/hertix-logo.png"} alt="Hertix" />
           </button>
-          <div className="desktop-header-actions">
-            <button className="account-avatar" aria-label="Account" title="Account" onClick={() => navigate("account")}>
-              {account.user?.user_metadata?.avatar_url || account.user?.user_metadata?.picture ? <img src={String(account.user.user_metadata.avatar_url || account.user.user_metadata.picture)} alt="" /> : account.user ? <span>{String(account.user.user_metadata?.display_name || account.user.email || "U").trim().charAt(0).toUpperCase()}</span> : <UserRound size={19} />}
-            </button>
-            <div className="desktop-more-anchor">
-              <button className={`icon-button more-button ${moreOpen ? "active" : ""}`} title="More" aria-label="More" aria-expanded={moreOpen} onClick={() => setMoreOpen((value) => !value)}><MoreHorizontal size={21} /></button>
-              {moreOpen && <div className="desktop-more-menu" role="menu" aria-label="More navigation">
-                <div className="desktop-menu-label">HERTIX</div>
-                {[
-                  ["downloads", "Downloads", Download], ["history", "History", History],
-                  ["settings", "Settings", Settings], ["account", "Account", UserRound], ["about", "About Hertix", Info],
-                ].map(([target, label, Icon]) => {
-                  const ItemIcon = Icon as typeof Download;
-                  return <button key={target as string} role="menuitem" className="desktop-menu-item" onClick={() => { navigate(target as Page); setMoreOpen(false); }}><ItemIcon size={17} /><span>{label as string}</span>{target === "downloads" && count > 0 && <small>{count}</small>}</button>;
-                })}
-                <div className="desktop-menu-divider" />
-                <button role="menuitem" className="desktop-menu-item" onClick={() => { void perform(() => call("open_output", { kind: "downloads" })); setMoreOpen(false); }}><Cloud size={17} /><span>Open download folder</span></button>
-              </div>}
+        </div>
+        <button className="win-search-launch" onClick={() => { navigate("search"); setTimeout(() => document.getElementById("youtube-discovery")?.focus(), 0); }} title="Search (Ctrl+F)">
+          <Search size={16} /><span>Search music</span><kbd>Ctrl F</kbd>
+        </button>
+        <nav className="win-nav" aria-label="Main navigation">
+          {sections.map((section) => (
+            <div className="win-nav-group" key={section.title}>
+              <div className="win-nav-label">{section.title}</div>
+              {section.items.map(({ page: p, label, Icon, shortcut }) => (
+                <button key={p} className={`win-nav-item ${page === p ? "active" : ""}`} aria-current={page === p ? "page" : undefined} title={shortcut ? `${label} (${shortcut})` : label} onClick={() => navigate(p)}>
+                  <Icon size={18} strokeWidth={page === p ? 2.3 : 1.9} /><span>{label}</span>
+                  {p === "downloads" && count > 0 && <small className="win-badge">{count}</small>}
+                </button>
+              ))}
             </div>
-          </div>
-        </header>
+          ))}
+        </nav>
+        <div className="win-sidebar-foot">
+          <button className={`win-nav-item ${page === "settings" ? "active" : ""}`} aria-current={page === "settings" ? "page" : undefined} title="Settings (Ctrl+,)" onClick={() => navigate("settings")}><Settings size={18} /><span>Settings</span></button>
+          <button className={`win-nav-item ${page === "about" ? "active" : ""}`} aria-current={page === "about" ? "page" : undefined} title="About Hertix" onClick={() => navigate("about")}><Info size={18} /><span>About</span></button>
+          <button className="win-nav-item" title="Open download folder" onClick={() => void perform(() => call("open_output", { kind: "downloads" }))}><FolderOpen size={18} /><span>Download folder</span></button>
+          <button className={`win-account ${page === "account" ? "active" : ""}`} aria-label="Account" title="Account" onClick={() => navigate("account")}>
+            <span className="account-avatar">{avatar ? <img src={String(avatar)} alt="" /> : account.user ? <span>{userName.trim().charAt(0).toUpperCase()}</span> : <UserRound size={17} />}</span>
+            <span className="win-account-meta"><strong>{userName}</strong><small>{account.user ? "Cloud library sync" : "Optional · sync your library"}</small></span>
+          </button>
+        </div>
+      </aside>
+      <div className="main-shell">
         <main>
           {!desktop && (
             <div className="browser-notice">
@@ -369,13 +395,6 @@ export default function App() {
           </footer>
         </main>
       </div>
-      <nav className="desktop-bottom-nav" aria-label="Main navigation">
-        {nav.map(({ page: p, label, Icon }) => (
-          <button key={p} className={`desktop-nav-item ${page === p || (p === "library" && page === "playlists") ? "active" : ""}`} aria-current={page === p ? "page" : undefined} onClick={() => navigate(p)}>
-            <Icon size={19} strokeWidth={page === p ? 2.3 : 1.9} /><span>{label}</span>
-          </button>
-        ))}
-      </nav>
       <Player />
       <Player mini />
       {job && <JobDetails job={job} onClose={() => setSelected(null)} />}

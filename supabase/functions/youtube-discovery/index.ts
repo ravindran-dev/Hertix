@@ -75,13 +75,13 @@ const parseItems = (root: unknown, requestedType: string) => {
   const seen = new Set<string>();
   return rows.flatMap(row => {
     const flex = Array.isArray(row.flexColumns) ? row.flexColumns as Record<string, unknown>[] : [];
-    const texts = flex.map(column => textOf((column as any).musicResponsiveListItemFlexColumnRenderer?.text));
-    const title = texts[0] || textOf((row as any).title) || '';
+    const texts = flex.map(column => textOf((column.musicResponsiveListItemFlexColumnRenderer as Record<string, unknown> | undefined)?.text));
+    const title = texts[0] || textOf((row as Record<string, unknown>).title) || '';
     const navigation = collect(row, 'watchEndpoint')[0] || {};
     const browse = collect(row, 'browseEndpoint')[0] || {};
-    const videoId = String((navigation as any).videoId || findString(row, 'videoId'));
+    const videoId = String((navigation as Record<string, unknown>).videoId || findString(row, 'videoId'));
     const playlistId = findString(row, 'playlistId');
-    const browseId = String((browse as any).browseId || '');
+    const browseId = String((browse as Record<string, unknown>).browseId || '');
     const id = videoId || playlistId || browseId;
     if (!id || !title || seen.has(id)) return [];
     seen.add(id);

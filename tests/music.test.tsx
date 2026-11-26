@@ -115,6 +115,7 @@ describe("library and player integration", () => {
   });
   it("uses the same playback state in mini and main panels", () => {
     useMusic.getState().play("0");
+    useMusic.setState({ overlay: true });
     render(
       <>
         <Player />

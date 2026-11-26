@@ -346,6 +346,9 @@ pub async fn prepare_audio(
     {
         info.lyrics = tokio::fs::read_to_string(lrc).await.ok();
     }
+    if lyrics.unwrap_or(false) && info.lyrics.is_none() {
+        info.lyrics = crate::lyrics::cached(&state.store.root, &file).await;
+    }
     Ok(info)
 }
 

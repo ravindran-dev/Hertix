@@ -2,6 +2,12 @@ $ErrorActionPreference = 'Stop'
 $taskBin = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\src-tauri\binaries'))
 New-Item -ItemType Directory -Force -Path $taskBin | Out-Null
 $taskHeaders = @{ 'User-Agent' = 'YTHub-build'; 'Accept' = 'application/vnd.github+json' }
+# .NET hashing works in Windows PowerShell 5.1 even when launched from PowerShell 7,
+# where module path conflicts can hide Get-FileHash (as on GitHub's Windows runners).
+function Get-Sha256($taskPath) {
+    $taskStream = [System.IO.File]::OpenRead($taskPath)
+    try { [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($taskStream)).Replace('-','').ToLowerInvariant() } finally { $taskStream.Dispose() }
+}
 function Get-VerifiedAsset($taskAsset, $taskDestination) {
     Write-Host "Downloading $($taskAsset.name)"
     & curl.exe --fail --location --retry 3 --silent --show-error --output $taskDestination $taskAsset.browser_download_url
@@ -41,7 +47,7 @@ Invoke-WebRequest 'https://raw.githubusercontent.com/denoland/deno/main/LICENSE.
 $taskWhisperArchive = Join-Path $taskBin 'whisper-download.zip'
 & curl.exe --fail --location --retry 3 --silent --show-error --output $taskWhisperArchive 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip'
 if ($LASTEXITCODE -ne 0) { throw 'whisper.cpp download failed.' }
-if ((Get-FileHash -LiteralPath $taskWhisperArchive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '49dcc16de826f20bd53d44f947a1ae49dfa81f86cad67a64d80820cb192d674a') { throw 'whisper.cpp archive SHA256 mismatch.' }
+if ((Get-Sha256 $taskWhisperArchive) -ne '49dcc16de826f20bd53d44f947a1ae49dfa81f86cad67a64d80820cb192d674a') { throw 'whisper.cpp archive SHA256 mismatch.' }
 $taskWhisperExtract = Join-Path $taskBin ('whisper-extract-' + [guid]::NewGuid().ToString())
 Expand-Archive -LiteralPath $taskWhisperArchive -DestinationPath $taskWhisperExtract
 $taskWhisperRelease = Join-Path $taskWhisperExtract 'Release'

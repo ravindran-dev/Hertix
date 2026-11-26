@@ -356,11 +356,7 @@ pub async fn search(
     query: &str,
     kind: &str,
 ) -> Result<Value, String> {
-    let query = query
-        .trim()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
     if query.chars().count() < 2 || query.chars().count() > 100 {
         return Err("Enter a search between 2 and 100 characters.".into());
     }
@@ -457,7 +453,8 @@ async fn music_playlist_search(s: &Settings, query: &str) -> Result<Value, Strin
         }},
         "query": query,
         "params": PLAYLIST_FILTER
-    })).map_err(|e| format!("Could not encode playlist search request: {e}"))?;
+    }))
+    .map_err(|e| format!("Could not encode playlist search request: {e}"))?;
     let response = client
         .post(ENDPOINT)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -473,7 +470,9 @@ async fn music_playlist_search(s: &Settings, query: &str) -> Result<Value, Strin
         .map_err(|e| format!("Playlist search could not reach YouTube Music: {e}"))?
         .error_for_status()
         .map_err(|e| format!("YouTube Music playlist search failed: {e}"))?;
-    let bytes = response.bytes().await
+    let bytes = response
+        .bytes()
+        .await
         .map_err(|e| format!("Could not read YouTube Music playlist response: {e}"))?;
     let body: Value = serde_json::from_slice(&bytes)
         .map_err(|e| format!("YouTube Music returned an invalid playlist response: {e}"))?;
@@ -486,7 +485,9 @@ async fn music_playlist_search(s: &Settings, query: &str) -> Result<Value, Strin
             .or_else(|| find_string(object, &["videoId"]).filter(|_| false));
         let Some(raw_id) = id else { continue };
         let playlist_id = raw_id.strip_prefix("VL").unwrap_or(&raw_id);
-        if playlist_id.is_empty() { continue; }
+        if playlist_id.is_empty() {
+            continue;
+        }
         let title = object
             .get("flexColumns")
             .and_then(Value::as_array)
@@ -498,7 +499,12 @@ async fn music_playlist_search(s: &Settings, query: &str) -> Result<Value, Strin
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_else(|| "YouTube Music playlist".to_owned());
         let thumbnail = find_thumbnail(object).unwrap_or_default();
-        if items.iter().any(|item: &Value| item["id"].as_str() == Some(playlist_id)) { continue; }
+        if items
+            .iter()
+            .any(|item: &Value| item["id"].as_str() == Some(playlist_id))
+        {
+            continue;
+        }
         items.push(serde_json::json!({
             "id": playlist_id,
             "type": "playlist",
@@ -509,7 +515,9 @@ async fn music_playlist_search(s: &Settings, query: &str) -> Result<Value, Strin
             "source_url": format!("https://music.youtube.com/playlist?list={playlist_id}"),
             "duration_seconds": null
         }));
-        if items.len() >= 20 { break; }
+        if items.len() >= 20 {
+            break;
+        }
     }
     Ok(serde_json::json!({ "items": items, "nextPageToken": null }))
 }
@@ -517,12 +525,24 @@ async fn music_playlist_search(s: &Settings, query: &str) -> Result<Value, Strin
 fn collect_music_objects<'a>(value: &'a Value, output: &mut Vec<&'a Value>) {
     match value {
         Value::Object(map) => {
-            for key in ["musicResponsiveListItemRenderer", "musicTwoRowItemRenderer", "musicPlaylistShelfRenderer"] {
-                if let Some(object) = map.get(key) { output.push(object); }
+            for key in [
+                "musicResponsiveListItemRenderer",
+                "musicTwoRowItemRenderer",
+                "musicPlaylistShelfRenderer",
+            ] {
+                if let Some(object) = map.get(key) {
+                    output.push(object);
+                }
             }
-            for child in map.values() { collect_music_objects(child, output); }
+            for child in map.values() {
+                collect_music_objects(child, output);
+            }
         }
-        Value::Array(values) => for child in values { collect_music_objects(child, output); },
+        Value::Array(values) => {
+            for child in values {
+                collect_music_objects(child, output);
+            }
+        }
         _ => {}
     }
 }
@@ -531,10 +551,14 @@ fn find_string(value: &Value, keys: &[&str]) -> Option<String> {
     match value {
         Value::Object(map) => {
             for key in keys {
-                if let Some(found) = map.get(*key).and_then(Value::as_str) { return Some(found.to_owned()); }
+                if let Some(found) = map.get(*key).and_then(Value::as_str) {
+                    return Some(found.to_owned());
+                }
             }
             for child in map.values() {
-                if let Some(found) = find_string(child, keys) { return Some(found); }
+                if let Some(found) = find_string(child, keys) {
+                    return Some(found);
+                }
             }
             None
         }
@@ -547,7 +571,11 @@ fn find_thumbnail(value: &Value) -> Option<String> {
     match value {
         Value::Object(map) => {
             if let Some(thumbnails) = map.get("thumbnails").and_then(Value::as_array) {
-                if let Some(url) = thumbnails.iter().rev().find_map(|image| image.get("url").and_then(Value::as_str)) {
+                if let Some(url) = thumbnails
+                    .iter()
+                    .rev()
+                    .find_map(|image| image.get("url").and_then(Value::as_str))
+                {
                     return Some(url.to_owned());
                 }
             }
@@ -637,7 +665,10 @@ mod tests {
                 assert!(streams.iter().any(|s| s["codec_type"] == "video"));
             } else {
                 assert!(streams.iter().any(|s| s["codec_name"] == "mp3"));
-                assert_eq!(info["format"]["tags"]["album"], "Hertix engine verification");
+                assert_eq!(
+                    info["format"]["tags"]["album"],
+                    "Hertix engine verification"
+                );
                 if q != "best" {
                     let bitrate = info["format"]["bit_rate"]
                         .as_str()

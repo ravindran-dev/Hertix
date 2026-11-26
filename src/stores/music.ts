@@ -58,6 +58,8 @@ interface MusicState {
   playing: boolean;
   request: number;
   overlay: boolean;
+  /** Whether the Now Playing panel shows lyrics instead of the queue. */
+  lyricsView: boolean;
   volume: number;
   shuffle: boolean;
   repeat: "off" | "all" | "one";
@@ -85,6 +87,7 @@ export const useMusic = create<MusicState>()(
       playing: false,
       request: 0,
       overlay: false,
+      lyricsView: false,
       volume: 0.8,
       shuffle: false,
       repeat: "off",

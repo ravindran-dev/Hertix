@@ -1,6 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import {
   Play,
   Pause,
@@ -16,6 +17,10 @@ import {
   ChevronUp,
   ChevronDown,
   LoaderCircle,
+  ListMusic,
+  Maximize2,
+  VolumeX,
+  Globe,
 } from "lucide-react";
 import {
   useMusic,
@@ -227,7 +232,9 @@ function Progress() {
 export function Player({ mini = false }: { mini?: boolean }) {
   const s = useMusic();
   const track = s.tracks.find((t) => t.id === s.queue[s.index]);
-  const [lyrics, setLyrics] = useState(false);
+  const lyricsView = useMusic((m) => m.lyricsView);
+  const [lyrics, setLyrics] = useState(lyricsView);
+  useEffect(() => setLyrics(lyricsView), [lyricsView]);
   const [queueScroll, setQueueScroll] = useState(0);
   const [sleep, setSleep] = useState(0);
   const queueRef = useRef<HTMLDivElement>(null);
@@ -252,7 +259,7 @@ export function Player({ mini = false }: { mini?: boolean }) {
     <aside
       className={
         mini
-          ? "floating-player"
+          ? "floating-player win-transport"
           : `now-playing ${s.overlay ? "expanded-player" : ""}`
       }
       aria-label={mini ? "Mini player" : "Now Playing"}
@@ -269,8 +276,9 @@ export function Player({ mini = false }: { mini?: boolean }) {
           </button>
         </div>
       )}
-      {mini ? <button className="mini-track-hit" onClick={togglePlayerPanel} aria-label="Open Now Playing"><Artwork track={track} small /><span className="playing-meta"><strong>{track?.title || "A little quiet, for now."}</strong><small>{track?.artist || "Play a track from your library"}</small></span></button> : <><Artwork track={track} /><div className="playing-meta"><strong>{track?.title || "A little quiet, for now."}</strong><p>{track?.artist || "Play a track from your library"}</p></div></>}
-      {track && !mini && (
+      {mini ? <TransportBar track={track} /> : <>
+      <Artwork track={track} /><div className="playing-meta"><strong>{track?.title || "A little quiet, for now."}</strong><p>{track?.artist || "Play a track from your library"}</p></div>
+      {track && (
         <button
           className={`icon-button favorite-playing ${track.favorite ? "accent" : ""}`}
           aria-label="Favorite current track"
@@ -280,14 +288,11 @@ export function Player({ mini = false }: { mini?: boolean }) {
           <Heart size={21} fill={track.favorite ? "currentColor" : "none"} />
         </button>
       )}
-      {mini ? <div className="mini-player-controls">
-        <button className="icon-button" aria-label={s.playing ? "Pause" : "Play"} title={s.playing ? "Pause" : "Play"} onClick={s.toggle}>{s.playing ? <Pause size={18} /> : <Play size={18} />}</button>
-        <button className="icon-button" aria-label="Next track" title="Next track" onClick={() => s.next()}><SkipForward size={19} /></button>
-      </div> : <div className="player-center"><Progress /><Controls /></div>}
-      {!mini && <label className="volume">
+      <div className="player-center"><Progress /><Controls /></div>
+      <label className="volume">
         <Volume2 size={17} />
         <input
-          aria-label={mini ? "Mini player volume" : "Volume"}
+          aria-label="Volume"
           type="range"
           min="0"
           max="1"
@@ -295,7 +300,8 @@ export function Player({ mini = false }: { mini?: boolean }) {
           value={s.volume}
           onChange={(e) => useMusic.setState({ volume: +e.target.value })}
         />
-      </label>}
+      </label>
+      </>}
       {mini ? (
         null
       ) : (
@@ -322,7 +328,7 @@ export function Player({ mini = false }: { mini?: boolean }) {
             </button>
           </div>
           <div className="player-extras">
-            <button className="secondary" onClick={() => setLyrics(!lyrics)}>
+            <button className="secondary" aria-pressed={lyrics} onClick={() => { setLyrics(!lyrics); useMusic.setState({ lyricsView: !lyrics }); }}>
               <AlignLeft size={15} />
               Lyrics
             </button>
@@ -488,26 +494,92 @@ export function Player({ mini = false }: { mini?: boolean }) {
   return createPortal(<div className="player-overlay"><button className="player-overlay-scrim" aria-label="Close player" onClick={() => useMusic.setState({ overlay: false })} />{content}</div>, document.body);
 }
 
+/** Windows-style full-width transport bar: track info, transport/seek, and window-level actions. */
+function TransportBar({ track }: { track?: Track }) {
+  const s = useMusic();
+  const muted = s.volume === 0;
+  const lastVolume = useRef(0.8);
+  const openPanel = (lyricsView: boolean) =>
+    useMusic.setState({ overlay: true, panel: true, lyricsView });
+  return (
+    <>
+      <div className="win-transport-track">
+        <button className="mini-track-hit" onClick={togglePlayerPanel} aria-label="Open Now Playing" title="Open Now Playing">
+          <Artwork track={track} small />
+          <span className="playing-meta"><strong>{track?.title || "A little quiet, for now."}</strong><small>{track?.artist || "Play a track from your library"}</small></span>
+        </button>
+        {track && (
+          <button className={`icon-button ${track.favorite ? "accent" : ""}`} aria-label="Favorite current track" title={track.favorite ? "Remove from favorites" : "Add to favorites"} aria-pressed={track.favorite} onClick={() => s.favorite(track.id)}>
+            <Heart size={17} fill={track.favorite ? "currentColor" : "none"} />
+          </button>
+        )}
+      </div>
+      <div className="win-transport-center"><Controls /><Progress /></div>
+      <div className="win-transport-actions">
+        <button className="icon-button" aria-label="Show lyrics" title="Lyrics (Ctrl+L)" onClick={() => openPanel(true)}><AlignLeft size={17} /></button>
+        <button className="icon-button" aria-label="Show queue" title="Queue" onClick={() => openPanel(false)}><ListMusic size={17} /></button>
+        <button className="icon-button" aria-label={muted ? "Unmute" : "Mute"} title={muted ? "Unmute" : "Mute"} onClick={() => { if (!muted) lastVolume.current = s.volume; useMusic.setState({ volume: muted ? lastVolume.current || 0.8 : 0 }); }}>
+          {muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
+        </button>
+        <input className="win-volume" aria-label="Mini player volume" title={`Volume ${Math.round(s.volume * 100)}%`} type="range" min="0" max="1" step=".01" value={s.volume} style={{ "--fill": `${s.volume * 100}%` } as CSSProperties} onChange={(e) => useMusic.setState({ volume: +e.target.value })} />
+        <button className="icon-button" aria-label="Expand player" title="Now Playing" onClick={togglePlayerPanel}><Maximize2 size={16} /></button>
+      </div>
+    </>
+  );
+}
+
+const onlineAttempts = new Set<string>();
 function Lyrics({ track }: { track?: Track }) {
   const position = usePlaybackTime((s) => s.position);
   const [follow, setFollow] = useState(true);
   const [language, setLanguage] = useState("auto");
   const [transcribing, setTranscribing] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState("");
   const ref = useRef<HTMLDivElement>(null);
+  const store = (id: string, lyrics: string) =>
+    useMusic.setState((s) => ({ tracks: s.tracks.map((t) => t.id === id ? { ...t, lyrics } : t) }));
   const transcribe = async () => {
     if (!track?.path || transcribing) return;
     setTranscribing(true);
     setError("");
     try {
-      const lyrics = await call<string>("transcribe_lyrics", { path: track.path, language });
-      useMusic.setState((s) => ({ tracks: s.tracks.map((t) => t.id === track.id ? { ...t, lyrics } : t) }));
+      store(track.id, await call<string>("transcribe_lyrics", { path: track.path, language }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setTranscribing(false);
     }
   };
+  const searchOnline = async (target: Track) => {
+    onlineAttempts.add(target.id);
+    setSearching(true);
+    setNotFound(false);
+    setError("");
+    try {
+      const found = await call<string | null>("find_online_lyrics", {
+        path: target.path,
+        title: target.title,
+        artist: target.artist,
+        album: target.album,
+        duration: target.duration,
+      });
+      if (found) store(target.id, found);
+      else setNotFound(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSearching(false);
+    }
+  };
+  // Like the Android player, look lyrics up automatically once per track when none are local.
+  useEffect(() => {
+    setNotFound(false);
+    setError("");
+    if (desktop && track && !track.lyrics && !onlineAttempts.has(track.id)) void searchOnline(track);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [track?.id]);
   const lines = (track?.lyrics || "").split("\n").map((line) => {
     const match = line.match(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)/);
     return {
@@ -539,12 +611,16 @@ function Lyrics({ track }: { track?: Track }) {
           <option value="en">English</option>
           <option value="ta">Tamil</option>
         </select>
+        <button className="text-button" onClick={() => track && void searchOnline(track)} disabled={!desktop || !track || searching}>
+          <Globe size={15} /> {track?.lyrics ? "Search again online" : "Find lyrics online"}
+        </button>
         <button className="text-button" onClick={() => void transcribe()} disabled={!track?.path || transcribing}>
           {transcribing ? <><LoaderCircle size={15} className="spin" /> Transcribing…</> : "Transcribe on this device"}
         </button>
       </div>
-      <small>First use downloads the speech model (~190 MB). Audio stays on this device.</small>
+      <small>Synced lyrics are found online and saved for offline playback. Transcription downloads a speech model (~190 MB) on first use; audio stays on this device.</small>
       {error && <p role="alert">{error}</p>}
+      {searching && <p className="lyrics-status"><LoaderCircle size={15} className="spin" /> Finding synced lyrics…</p>}
       {track?.lyrics ? (
         <>
           <button className="text-button" onClick={() => setFollow(true)}>
@@ -557,9 +633,10 @@ function Lyrics({ track }: { track?: Track }) {
           ))}
         </>
       ) : (
-        <p>
-          No local lyrics found. Place an .lrc file beside the audio file with
-          the same filename, then play the track again.
+        !searching && <p>
+          {notFound ? "No synced lyrics were found online for this track. " : "No lyrics yet. "}
+          You can place an .lrc file beside the audio file with the same
+          filename, or transcribe the track on this device.
         </p>
       )}
     </div>

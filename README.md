@@ -28,6 +28,12 @@ Hertix discovers music, manages authorized media downloads and conversion, and k
 
 Queue policies, storage mechanisms and platform integration differ between Android and Windows; see the [architecture](docs/architecture.md).
 
+### Windows desktop
+
+- Same Hertix identity as Android (true-black canvas, violet → magenta accents, frosted glass) arranged for Windows: a collapsible left navigation pane, scrolling content area and a full-width transport bar with seek, volume, mute, lyrics and queue.
+- Synchronized lyrics are looked up online (LRCLIB, matched like the Android app) when no adjacent `.lrc` exists, cached for offline playback, with on-device transcription as a fallback.
+- Keyboard: `Ctrl+1`–`Ctrl+5` pages, `Ctrl+F` search, `Ctrl+B` sidebar, `Ctrl+L` lyrics, `Space` play/pause, `Ctrl+←/→` previous/next, `Ctrl+,` settings.
+
 ### Native Android music
 
 - Play completed audio downloads or browse existing phone music through Android's audio index.

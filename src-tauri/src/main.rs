@@ -7,6 +7,7 @@ mod engine;
 mod errors;
 mod filesystem;
 mod library;
+mod lyrics;
 mod manager;
 mod models;
 mod playlist;
@@ -561,6 +562,7 @@ fn main() {
             library::extract_audio_zip,
             library::prepare_audio,
             library::transcribe_lyrics,
+            lyrics::find_online_lyrics,
             library::delete_audio,
             get_state,
             get_history,
