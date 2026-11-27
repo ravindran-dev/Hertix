@@ -260,6 +260,7 @@ describe("settings command boundary", () => {
     };
     useApp.setState({ db: { settings, jobs: [], batches: [] } });
     render(<SettingsPage versions={[]} refresh={() => {}} checking={false} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Downloads" }));
     fireEvent.change(screen.getByLabelText("Concurrent downloads"), {
       target: { value: "3" },
     });

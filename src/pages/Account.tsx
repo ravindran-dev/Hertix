@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Cloud, Heart, ListMusic, LockKeyhole, RefreshCw, UserRound } from 'lucide-react';
+import { Cloud, Heart, Mail, ListMusic, LockKeyhole, RefreshCw, UserRound } from 'lucide-react';
 import { configured, requireCloud } from '../account/client';
-import { useAccount, signIn, signUp, sendCode, verifyCode, changePassword, signOut } from '../account/auth';
+import { useAccount, signIn, signUp, sendCode, verifyCode, changePassword, signOut, signInWithProvider, sendSignInCode, verifySignInCode } from '../account/auth';
 import { useSync, enableSync, enqueue, synchronize, resolveConflict } from '../account/sync';
 import './Account.css';
 import CloudFiles from '../account/CloudFiles';
@@ -9,7 +9,8 @@ import { exportAccount, fileAction } from '../account/files';
 export default function Account() {
   const account = useAccount();
   const sync = useSync();
-  const [mode, setMode] = useState<'signin' | 'signup' | 'verify' | 'recover' | 'reset'>('signin');
+  const [mode, setMode] = useState<'signin' | 'signup' | 'verify' | 'recover' | 'reset' | 'code'>('signin');
+  const [codeSent, setCodeSent] = useState(false);
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [name, setName] = useState(''); const [code, setCode] = useState('');
   const [deleting, setDeleting] = useState(false); const [confirmation, setConfirmation] = useState('');
@@ -45,9 +46,11 @@ export default function Account() {
       </div>
       <CloudFiles key={account.user!.id}/>
       <div className="account-panel"><h2>Cloud library</h2><p>Metadata alone does not make a song playable on this device.</p>{!(sync.rows.library_items||[]).length && <p>No synchronized tracks yet.</p>}{(sync.rows.library_items||[]).filter(row=>!row.deleted_at).map(row=><div className="account-track" key={String(row.id)}><span><strong>{String(row.title)}</strong><small>{String(row.artist||'Unknown artist')} · {row.cloud_object_id ? 'Cloud file' : 'Metadata only; file unavailable'}</small></span><button aria-label="Toggle favorite" onClick={()=>void run(async()=>enqueue('favorites',String(row.id),{active:!(sync.rows.favorites||[]).some(f=>f.library_item_id===row.id&&f.active)}))}><Heart size={20} fill={(sync.rows.favorites||[]).some(f=>f.library_item_id===row.id&&f.active)?'currentColor':'none'}/></button></div>)}</div>
-    </> : <div className="account-panel account-form"><h2><LockKeyhole/> {mode==='signup'?'Create account':mode==='verify'?'Verify your email':mode==='recover'?'Recover your account':mode==='reset'?'Choose a new password':'Welcome to Hertix'}</h2>
+    </> : <div className="account-panel account-form"><h2><LockKeyhole/> {mode==='signup'?'Create account':mode==='verify'?'Verify your email':mode==='recover'?'Recover your account':mode==='reset'?'Choose a new password':mode==='code'?'Sign in with an email code':'Welcome to Hertix'}</h2>
+      {mode==='signin' && <><div className="account-providers"><button type="button" className="account-provider" disabled={busy} onClick={()=>void run(()=>signInWithProvider('google'))}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.2-2.1 3.5-5.1 3.5-8.7z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6h-4a12 12 0 0 0 0 10.8l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.3 6.6l4 3.1c.9-2.9 3.6-4.9 6.7-4.9z"/></svg>Continue with Google</button><button type="button" className="account-provider" disabled={busy} onClick={()=>void run(()=>signInWithProvider('github'))}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.2.5-2.3 1.3-3.1-.2-.4-.6-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.6 18.3 5 18.3 5c.7 1.6.2 2.8.1 3.2.8.8 1.3 1.9 1.3 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg>Continue with GitHub</button><button type="button" className="account-provider" disabled={busy} onClick={()=>{setMode('code');setCode('');setCodeSent(false);setMessage('');}}><Mail size={18}/>Email me a sign-in code</button></div><div className="account-divider"><span>or use your password</span></div></>}
       <form onSubmit={e=>{e.preventDefault(); void run(async()=>{
         if(mode==='signin') await signIn(email,password);
+        if(mode==='code') { if(codeSent) await verifySignInCode(email,code); else { await sendSignInCode(email); setCodeSent(true); setMessage('If this address has a Hertix account, a sign-in code is on its way.'); } }
         if(mode==='signup') { await signUp(email,password,name);setMode('verify');setMessage('If registration is available, check your email for a verification code.'); }
         if(mode==='verify') await verifyCode(email,code,false);
         if(mode==='recover') { if(code) await verifyCode(email,code,true); else {await sendCode(email,true);setMessage('If this address can receive recovery mail, a code has been sent.');} }
@@ -56,8 +59,8 @@ export default function Account() {
         {mode!=='reset' && <label>Email address<input type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label>}
         {mode==='signup' && <label>Display name<input required maxLength={100} autoComplete="nickname" value={name} onChange={e=>setName(e.target.value)}/></label>}
         {['signin','signup','reset'].includes(mode) && <label>Password<input type="password" autoComplete={mode==='signin'?'current-password':'new-password'} required minLength={mode==='signin'?1:12} value={password} onChange={e=>setPassword(e.target.value)}/></label>}
-        {['verify','recover'].includes(mode) && <label>Email code<input inputMode="numeric" autoComplete="one-time-code" required={mode==='verify'} value={code} onChange={e=>setCode(e.target.value)}/></label>}
-        <button className="account-primary" disabled={busy || account.status==='initializing'}>{busy?'Please wait…':mode==='signin'?'Sign in':mode==='signup'?'Create account':mode==='reset'?'Update password':mode==='recover'&&!code?'Send recovery code':'Verify code'}</button>
+        {(['verify','recover'].includes(mode) || (mode==='code' && codeSent)) && <label>Email code<input inputMode="numeric" autoComplete="one-time-code" required={mode==='verify' || mode==='code'} value={code} onChange={e=>setCode(e.target.value)}/></label>}
+        <button className="account-primary" disabled={busy || account.status==='initializing'}>{busy?'Please wait…':mode==='signin'?'Sign in':mode==='signup'?'Create account':mode==='reset'?'Update password':mode==='recover'&&!code?'Send recovery code':mode==='code'&&!codeSent?'Send sign-in code':mode==='code'?'Sign in':'Verify code'}</button>
       </form>
       <div className="account-actions"><button disabled={busy} onClick={()=>{setMode(mode==='signin'?'signup':'signin');setCode('');setMessage('');}}>{mode==='signin'?'Create account':'Back to sign in'}</button><button disabled={busy} onClick={()=>{setMode('recover');setCode('');}}>Forgot password?</button>{mode==='verify'&&<button disabled={busy} onClick={()=>void run(async()=>{await sendCode(email,false);setMessage('If eligible, a new code has been sent.');})}>Resend code</button>}</div><p>Guest mode is always available. You can leave this page to keep using local features.</p>
     </div>}

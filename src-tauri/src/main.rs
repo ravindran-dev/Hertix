@@ -553,6 +553,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             account::account_secret_read,
             account::account_secret_write,
+            account::account_oauth_start,
             account::cloud_media_available,
             account::cloud_media_save,
             library::load_music,

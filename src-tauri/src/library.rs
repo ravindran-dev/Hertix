@@ -42,7 +42,13 @@ pub async fn transcribe_lyrics(
             != WHISPER_MODEL_BYTES
     {
         let partial = model.with_extension("bin.part");
+        use tauri::Emitter;
+        let _ = app.emit("lyrics:transcribe-progress", (0u64, WHISPER_MODEL_BYTES));
+        // Fail instead of hanging forever when the host never answers or the
+        // transfer stalls; the user can simply retry.
         let response = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .read_timeout(std::time::Duration::from_secs(45))
             .build()
             .map_err(|e| e.to_string())?
             .get(WHISPER_MODEL_URL)
@@ -77,6 +83,12 @@ pub async fn transcribe_lyrics(
             }
             hasher.update(&chunk);
             output.write_all(&chunk).await.map_err(|e| e.to_string())?;
+            if received % (2 * 1024 * 1024) < chunk.len() as u64 {
+                let _ = app.emit(
+                    "lyrics:transcribe-progress",
+                    (received, WHISPER_MODEL_BYTES),
+                );
+            }
         }
         output.flush().await.map_err(|e| e.to_string())?;
         drop(output);
@@ -89,6 +101,13 @@ pub async fn transcribe_lyrics(
         tokio::fs::rename(&partial, &model)
             .await
             .map_err(|e| e.to_string())?;
+    }
+    {
+        use tauri::Emitter;
+        let _ = app.emit(
+            "lyrics:transcribe-progress",
+            (WHISPER_MODEL_BYTES, WHISPER_MODEL_BYTES),
+        );
     }
     let settings = state.store.db.lock().unwrap().settings.clone();
     let ffmpeg = engine::resolve(&app, &settings, "ffmpeg")?;

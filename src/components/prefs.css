@@ -1,0 +1,430 @@
+/* macOS System Settings–style preference lists. Uses the --mac-* palette so it
+   follows light and dark appearance. */
+.prefs {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 4px 0 48px;
+  font-size: 13px;
+  color: var(--mac-text, var(--text));
+}
+.prefs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 6px 0 22px;
+  flex-wrap: wrap;
+}
+.prefs-header h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.prefs-header .prefs-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--mac-red, var(--accent));
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.prefs-header .prefs-save:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.prefs-tabs {
+  display: flex;
+  justify-content: center;
+  margin: 0 0 22px;
+}
+
+.pref-group {
+  margin: 0 0 22px;
+}
+.pref-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 12px 7px;
+}
+.pref-group-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mac-text, var(--text));
+}
+.pref-list {
+  border: 1px solid var(--mac-separator, var(--border));
+  border-radius: 12px;
+  background: var(--mac-fill, var(--raised));
+  overflow: hidden;
+}
+.pref-footer {
+  margin: 7px 12px 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--mac-muted, var(--muted));
+}
+.pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  padding: 8px 14px;
+}
+.pref-row + .pref-row,
+.pref-list > * + .pref-row {
+  border-top: 1px solid var(--mac-separator, var(--border));
+}
+.pref-row.stacked {
+  flex-direction: column;
+  align-items: stretch;
+}
+.pref-switch-row {
+  cursor: pointer;
+}
+.pref-label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.pref-label > span,
+.pref-label > label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--mac-text, var(--text));
+}
+.pref-label small {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--mac-muted, var(--muted));
+  overflow-wrap: anywhere;
+}
+.pref-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  max-width: 60%;
+}
+.pref-row.stacked .pref-control {
+  max-width: none;
+}
+
+/* Controls ---------------------------------------------------------------- */
+.prefs select,
+.prefs input[type="text"],
+.prefs input[type="number"],
+.prefs input[type="password"] {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--mac-ring, var(--border));
+  border-radius: 7px;
+  background-color: var(--mac-surface, var(--input));
+  color: var(--mac-text, var(--text));
+  font: inherit;
+  font-size: 12.5px;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.06);
+}
+.prefs select {
+  padding-right: 24px;
+  min-width: 140px;
+}
+.prefs input[type="number"] {
+  width: 84px;
+  text-align: right;
+}
+.prefs input[type="text"],
+.prefs input[type="password"] {
+  width: 260px;
+  max-width: 100%;
+}
+.prefs .pref-row.stacked input[type="text"] {
+  width: 100%;
+}
+.prefs select:focus-visible,
+.prefs input:focus-visible,
+.prefs button:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--mac-red, #fa233b) 40%, transparent);
+  outline-offset: 1px;
+}
+.pref-path {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--mac-muted, var(--muted));
+}
+.pref-path span {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.pref-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 11px;
+  border: 1px solid var(--mac-ring, var(--border));
+  border-radius: 7px;
+  background: var(--mac-surface, var(--input));
+  color: var(--mac-text, var(--text));
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.06);
+}
+.pref-button:hover:not(:disabled) {
+  background: var(--mac-fill-hover, var(--raised));
+}
+.pref-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.pref-button.danger {
+  color: var(--mac-red, var(--accent));
+}
+
+/* Switch */
+input[type="checkbox"].pref-switch {
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mac-ring, rgba(0, 0, 0, 0.15));
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+input[type="checkbox"].pref-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  transition: transform 0.18s ease;
+}
+input[type="checkbox"].pref-switch:checked {
+  background: #34c759;
+}
+input[type="checkbox"].pref-switch:checked::after {
+  transform: translateX(16px);
+}
+input[type="checkbox"].pref-switch:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Segmented control */
+.pref-segmented {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--mac-tint, rgba(0, 0, 0, 0.06));
+}
+.pref-segmented button {
+  min-height: 24px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mac-text, var(--text));
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pref-segmented button.active {
+  background: var(--mac-surface, #fff);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  font-weight: 600;
+}
+.prefs-tabs .pref-segmented button {
+  min-height: 28px;
+  padding: 0 18px;
+}
+
+/* Thin macOS slider (horizontal) */
+.prefs input[type="range"].pref-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 200px;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  --fill: 50%;
+}
+.prefs input[type="range"].pref-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--mac-red, #fa233b) 0 var(--fill),
+    var(--mac-ring, rgba(0, 0, 0, 0.14)) var(--fill) 100%
+  );
+}
+.prefs input[type="range"].pref-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+}
+.pref-value {
+  min-width: 52px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--mac-muted, var(--muted));
+}
+
+/* Equalizer: vertical band sliders like the macOS Music equalizer */
+.pref-eq {
+  padding: 14px 14px 12px;
+  border-top: 1px solid var(--mac-separator, var(--border));
+}
+.pref-eq[aria-disabled="true"] {
+  opacity: 0.5;
+}
+.pref-eq-bands {
+  position: relative;
+  display: grid;
+  grid-template-columns: 34px repeat(10, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 2px;
+  height: 172px;
+}
+.pref-eq-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 6px 0 22px;
+  font-size: 10px;
+  color: var(--mac-faint, var(--muted));
+  text-align: right;
+}
+.pref-eq-band {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pref-eq-band::before {
+  /* 0 dB reference line */
+  content: "";
+  position: absolute;
+  top: calc((100% - 22px) / 2);
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--mac-separator, rgba(0, 0, 0, 0.08));
+}
+.pref-eq-band input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  flex: 1;
+  width: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  --fill: 50%;
+}
+.pref-eq-band input[type="range"]::-webkit-slider-runnable-track {
+  width: 4px;
+  border-radius: 2px;
+  background: var(--mac-ring, rgba(0, 0, 0, 0.14));
+}
+.pref-eq-band input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 10px;
+  margin-left: -7px;
+  border-radius: 3px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+}
+.pref-eq-band input[type="range"]:focus-visible {
+  outline: none;
+}
+.pref-eq-band input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mac-red, #fa233b) 45%, transparent);
+}
+.pref-eq-band span {
+  height: 16px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mac-muted, var(--muted));
+  white-space: nowrap;
+}
+
+:root[data-theme="dark"] input[type="checkbox"].pref-switch::after {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+:root[data-theme="dark"] .pref-segmented button.active {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+@media (max-width: 640px) {
+  .pref-row {
+    flex-wrap: wrap;
+  }
+  .pref-control {
+    max-width: 100%;
+  }
+  .prefs input[type="range"].pref-slider {
+    width: 150px;
+  }
+  .prefs-tabs .pref-segmented button {
+    padding: 0 10px;
+  }
+}
+
+/* Reset the app-wide text-input chrome on range controls. */
+.prefs input[type="range"] {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.prefs select {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' viewBox='0 0 8 12'%3E%3Cpath d='M1 4.5 4 1.5 7 4.5M1 7.5 4 10.5 7 7.5' fill='none' stroke='%23888' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  cursor: pointer;
+}

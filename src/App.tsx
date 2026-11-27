@@ -44,6 +44,12 @@ export default function App() {
   useEffect(() => { const timer = window.setInterval(() => void synchronize(), 15000); return () => window.clearInterval(timer); }, []);
   const { db, page, navigate, error, message, clearError, notify, setDb } =
     useApp();
+  // Confirmation notices fade on their own; the close button still works sooner.
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => notify(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [message, notify]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === ",") {
@@ -278,7 +284,7 @@ export default function App() {
               {page === "search" && <DiscoverySearch />}
               {page === "library" && <LibraryPage />}
               {page === "playlists" && <LibraryPage playlistPage />}
-              {page === "settings" && !db && <PlayerSettings />}
+              {page === "settings" && !db && <div className="prefs"><PlayerSettings /></div>}
               {page === "downloads" && (
                 <Downloads onSelect={setSelected} />
               )}{" "}

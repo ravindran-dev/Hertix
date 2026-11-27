@@ -1,4 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -502,16 +503,25 @@ export function Lyrics({ track }: { track?: Track }) {
   const ref = useRef<HTMLDivElement>(null);
   const store = (id: string, lyrics: string) =>
     useMusic.setState((s) => ({ tracks: s.tracks.map((t) => t.id === id ? { ...t, lyrics } : t) }));
+  const [progress, setProgress] = useState<number | null>(null);
   const transcribe = async () => {
     if (!track?.path || transcribing) return;
     setTranscribing(true);
+    setProgress(null);
     setError("");
+    const off = desktop
+      ? await listen<[number, number]>("lyrics:transcribe-progress", (e) =>
+          setProgress(e.payload[1] ? e.payload[0] / e.payload[1] : null),
+        )
+      : () => {};
     try {
       store(track.id, await call<string>("transcribe_lyrics", { path: track.path, language }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      off();
       setTranscribing(false);
+      setProgress(null);
     }
   };
   const searchOnline = async (target: Track) => {
@@ -582,6 +592,14 @@ export function Lyrics({ track }: { track?: Track }) {
       </div>
       <small>Synced lyrics are found online and saved for offline playback. Transcription downloads a speech model (~190 MB) on first use; audio stays on this device.</small>
       {error && <p role="alert">{error}</p>}
+      {transcribing && (
+        <p className="lyrics-status" role="status">
+          <LoaderCircle size={15} className="spin" />{" "}
+          {progress !== null && progress < 1
+            ? `Downloading speech model… ${Math.round(progress * 100)}%`
+            : "Listening to the track — this can take a few minutes…"}
+        </p>
+      )}
       {searching && <p className="lyrics-status"><LoaderCircle size={15} className="spin" /> Finding synced lyrics…</p>}
       {track?.lyrics ? (
         <>

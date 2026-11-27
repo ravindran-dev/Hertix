@@ -10,6 +10,8 @@ import {
   ListVideo,
   Download,
   ArrowDownToLine,
+  ClipboardPaste,
+  X,
 } from "lucide-react";
 import { call } from "../api";
 import { useApp, perform } from "../stores/app";
@@ -118,29 +120,32 @@ export default function Dashboard({
               {analyzing ? "Analyzing…" : "Analyze"}
               {!analyzing && <ArrowRight size={15} />}
             </button>
-            <button
-              className="icon-button"
-              aria-label="Paste URL"
-              title="Paste URL"
-              onClick={() =>
-                void perform(async () =>
-                  setUrl(await navigator.clipboard.readText()),
-                )
-              }
-            >
-              Paste
-            </button>
-            <button
-              className="icon-button"
-              aria-label="Clear URL"
-              title="Clear URL"
-              onClick={() => {
-                setUrl("");
-                setMedia(null);
-              }}
-            >
-              X
-            </button>
+            {url ? (
+              <button
+                className="url-tool"
+                aria-label="Clear URL"
+                title="Clear URL"
+                onClick={() => {
+                  setUrl("");
+                  setMedia(null);
+                }}
+              >
+                <X size={15} />
+              </button>
+            ) : (
+              <button
+                className="url-tool"
+                aria-label="Paste URL"
+                title="Paste URL"
+                onClick={() =>
+                  void perform(async () =>
+                    setUrl(await navigator.clipboard.readText()),
+                  )
+                }
+              >
+                <ClipboardPaste size={15} />
+              </button>
+            )}
           </div>
           {media && (
             <div className="analysis-result">

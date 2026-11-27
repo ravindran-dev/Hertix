@@ -3,6 +3,10 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./styles.css";
 import "./mac.css";
+import { applyUiScale, getSidebarCollapsed, setSidebarCollapsed } from "./utils/uiScale";
+
+void applyUiScale();
+setSidebarCollapsed(getSidebarCollapsed());
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <App />

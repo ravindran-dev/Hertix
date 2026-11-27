@@ -27,7 +27,17 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
-      - run: npm run tauri build
+      - name: Build installer
+        env:
+          # Public client settings only (same project as Android); never a service-role key.
+          VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        shell: bash
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_PUBLISHABLE_KEY" ]; then
+            echo "::warning::Supabase secrets are not set; this installer will run without cloud accounts."
+          fi
+          npm run tauri build
       - uses: actions/upload-artifact@v4
         with:
           name: Hertix-Windows-installer

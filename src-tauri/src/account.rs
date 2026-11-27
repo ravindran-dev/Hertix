@@ -99,3 +99,69 @@ pub async fn cloud_media_save(
     .await
     .map_err(|_| "Storage task failed".to_string())?
 }
+
+/// Fixed loopback port registered as the OAuth redirect URL in Supabase:
+/// http://127.0.0.1:47821/auth/callback
+const OAUTH_PORT: u16 = 47821;
+
+/// Open a Supabase OAuth authorize URL in the system browser and wait for the
+/// provider to redirect back to the loopback listener. Returns the callback
+/// query string (`code=…` or `error=…`); the PKCE exchange happens in the app.
+#[tauri::command]
+pub async fn account_oauth_start(url: String) -> Result<String, String> {
+    let parsed = url::Url::parse(&url).map_err(|_| "Invalid sign-in address".to_string())?;
+    if parsed.scheme() != "https" || !parsed.path().ends_with("/auth/v1/authorize") {
+        return Err("Refusing to open an unexpected sign-in address".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::{BufRead, BufReader, Write};
+        use std::time::{Duration, Instant};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", OAUTH_PORT)).map_err(|_| {
+            "Another sign-in is already waiting. Finish or close it, then try again.".to_string()
+        })?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| e.to_string())?;
+        crate::desktop::open_url(parsed.as_str())?;
+        let deadline = Instant::now() + Duration::from_secs(300);
+        loop {
+            if Instant::now() > deadline {
+                return Err("Sign-in timed out. Try again.".into());
+            }
+            let (mut stream, _) = match listener.accept() {
+                Ok(pair) => pair,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(150));
+                    continue;
+                }
+                Err(e) => return Err(e.to_string()),
+            };
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut line = String::new();
+            if BufReader::new(&stream).read_line(&mut line).is_err() {
+                continue;
+            }
+            let target = line.split_whitespace().nth(1).unwrap_or("");
+            let Some(query) = target.strip_prefix("/auth/callback") else {
+                let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                continue;
+            };
+            let query = query.trim_start_matches('?').to_owned();
+            let ok = query.split('&').any(|p| p.starts_with("code="));
+            let body = format!(
+                "<!doctype html><meta charset=utf-8><title>Hertix</title><body style=\"font:16px system-ui;background:#1e1e1e;color:#eee;display:grid;place-items:center;height:100vh;margin:0\"><div style=text-align:center><h2>{}</h2><p>You can close this tab and return to Hertix.</p></div>",
+                if ok { "Signed in to Hertix" } else { "Sign-in was not completed" }
+            );
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            return Ok(query);
+        }
+    })
+    .await
+    .map_err(|_| "Sign-in task failed".to_string())?
+}

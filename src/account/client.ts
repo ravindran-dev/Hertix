@@ -8,6 +8,8 @@ export const configured = /^https:\/\/[^/]+$/.test(url) && !!key;
 export const cloud = configured ? createClient(url, key, {
   auth: {
     detectSessionInUrl: false,
+    // PKCE lets desktop OAuth finish through the loopback callback.
+    flowType: 'pkce',
     autoRefreshToken: true,
     persistSession: true,
     storage: {

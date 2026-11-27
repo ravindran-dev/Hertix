@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { User } from '@supabase/supabase-js';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { cloud, requireCloud, passwordError } from './client';
 export type AuthStatus = 'initializing' | 'signed-out' | 'signing-in' | 'authenticated' | 'refreshing' | 'offline' | 'expired' | 'recovery';
 export const useAccount = create<{ status: AuthStatus; user: User | null; error: string | null }>(() => ({ status: cloud ? 'initializing' : 'signed-out', user: null, error: null }));
@@ -72,4 +73,41 @@ export async function changePassword(password: string) {
 export async function signOut(others = false) {
   const { error } = await requireCloud().auth.signOut({ scope: others ? 'others' : 'local' });
   if (error) throw new Error('Sign out could not be completed. Reconnect and retry.');
+}
+
+export type Provider = 'google' | 'github';
+/** Loopback redirect; add it to Supabase Auth > URL Configuration > Redirect URLs. */
+export const OAUTH_REDIRECT = 'http://127.0.0.1:47821/auth/callback';
+export async function signInWithProvider(provider: Provider) {
+  const auth = requireCloud().auth;
+  useAccount.setState({ status: 'signing-in', error: null });
+  try {
+    if (!isTauri()) {
+      const { error } = await auth.signInWithOAuth({ provider });
+      if (error) throw error;
+      return;
+    }
+    const { data, error } = await auth.signInWithOAuth({ provider, options: { redirectTo: OAUTH_REDIRECT, skipBrowserRedirect: true } });
+    if (error || !data.url) throw new Error('This sign-in option is not enabled for the Hertix project yet.');
+    const params = new URLSearchParams(await invoke<string>('account_oauth_start', { url: data.url }));
+    const failure = params.get('error_description') || params.get('error');
+    if (failure) throw new Error(failure.replace(/\+/g, ' '));
+    const code = params.get('code');
+    if (!code) throw new Error('Sign-in was cancelled.');
+    const exchanged = await auth.exchangeCodeForSession(code);
+    if (exchanged.error) throw new Error('Sign-in could not be completed. Try again.');
+    await validate();
+  } catch (e) {
+    useAccount.setState({ status: 'signed-out' });
+    throw e instanceof Error ? e : new Error('Sign-in failed.');
+  }
+}
+export async function sendSignInCode(email: string) {
+  // Same response for known and unknown addresses; never creates accounts here.
+  await requireCloud().auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: false } });
+}
+export async function verifySignInCode(email: string, token: string) {
+  const { error } = await requireCloud().auth.verifyOtp({ email: email.trim(), token: token.trim(), type: 'email' });
+  if (error) throw new Error('This code could not be verified. Request a new code and try again.');
+  await validate();
 }

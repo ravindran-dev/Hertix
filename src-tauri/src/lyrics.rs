@@ -177,6 +177,23 @@ pub fn strip_decorations(value: &str) -> String {
         .to_owned()
 }
 
+/// Split a YouTube-style title such as "Song Lyric Video | Film | Actor | Composer"
+/// into the song part and the remaining credit segments, which often name the
+/// real artist when the uploader is a label channel.
+pub fn split_segments(value: &str) -> (String, Vec<String>) {
+    let mut parts = value
+        .split(['|', '｜', '│', '¦'])
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty());
+    let head = parts.next().unwrap_or("").to_owned();
+    let hints = parts
+        .map(strip_decorations)
+        .filter(|p| !p.is_empty() && !looks_like_publisher(p))
+        .take(6)
+        .collect();
+    (head, hints)
+}
+
 pub fn clean_artist(value: &str) -> String {
     let value = value.split('|').next().unwrap_or("").trim();
     // YouTube auto-generated channels: "Artist - Topic".
@@ -353,7 +370,8 @@ async fn lookup(
     if original.is_empty() {
         return Err("Track title is needed to search for lyrics.".into());
     }
-    let title = strip_decorations(original);
+    let (head, hints) = split_segments(original);
+    let title = strip_decorations(&head);
     let title = if title.is_empty() {
         original.to_owned()
     } else {
@@ -420,7 +438,24 @@ async fn lookup(
         title
     );
     let results = search(&client, &[("q", q.trim().to_owned())]).await?;
-    Ok(select_best(&results, &title, &artist, duration).and_then(Record::lyrics))
+    if let Some(found) = select_best(&results, &title, &artist, duration).and_then(Record::lyrics) {
+        return Ok(Some(found));
+    }
+    // Label uploads ("Sony Music South") hide the artist inside the title's
+    // credit segments; try each one as the artist, still requiring a title,
+    // artist and duration match.
+    for hint in hints
+        .iter()
+        .filter(|h| normalize(h) != normalize(&title))
+        .take(5)
+    {
+        let results = search(&client, &[("q", format!("{title} {hint}"))]).await?;
+        if let Some(found) = select_best(&results, &title, hint, duration).and_then(Record::lyrics)
+        {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 /// Find synchronized lyrics online for a library track and cache them locally.
@@ -499,6 +534,26 @@ mod tests {
         ];
         assert_eq!(
             select_best(&records, "Believer", "Imagine Dragons", Some(204.0))
+                .unwrap()
+                .id,
+            2
+        );
+    }
+
+    #[test]
+    fn splits_youtube_credit_segments() {
+        let (head, hints) = split_segments(
+            "Aeroplane Lyric Video ｜ SCENE ｜ Suriya | Sushin Shyam | Sony Music South",
+        );
+        assert_eq!(strip_decorations(&head), "Aeroplane");
+        assert_eq!(hints, vec!["SCENE", "Suriya", "Sushin Shyam"]);
+        let records = vec![
+            record(1, "Aeroplane", "Red Hot Chili Peppers", 285.0, true),
+            record(2, "Aeroplane", "Sushin Shyam", 147.0, true),
+        ];
+        assert!(select_best(&records, "Aeroplane", "Suriya", Some(151.0)).is_none());
+        assert_eq!(
+            select_best(&records, "Aeroplane", "Sushin Shyam", Some(151.0))
                 .unwrap()
                 .id,
             2

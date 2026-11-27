@@ -27,7 +27,7 @@
   --mac-sidebar-top: #faf6f6;
   --mac-art-a: #f3eff4;
   --mac-art-b: #e6e1ea;
-  --mac-sidebar-w: 220px;
+  --mac-sidebar-w: 232px;
   --mac-inspector-w: 320px;
 
   /* Map the app-wide tokens used by existing pages onto the light palette. */
@@ -56,6 +56,14 @@
   color: var(--mac-text);
   font-family: var(--mac-font);
   font-size: 13px;
+}
+
+/* Legacy rules in styles.css paint html/#root black; the floating sidebar's
+   rounded margins must show the window colour of the current appearance. */
+html,
+html body,
+html #root {
+  background: var(--mac-bg);
 }
 
 /* ---- Window layout ------------------------------------------------------ */
@@ -979,3 +987,233 @@ dialog .modal .field-label { color: var(--mac-muted); }
 [data-theme="dark"] dialog .modal p { color: #c7c7cc; }
 [data-theme="dark"] dialog .modal .secondary,
 [data-theme="dark"] dialog .modal input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) { background: #3a3a3c; color: #f5f5f7; box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.14); }
+
+/* ==========================================================================
+   Download form — single-border fields, calm disabled states, aligned options.
+   ========================================================================== */
+.mac-shell .download-card .field-label {
+  display: block;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mac-text);
+}
+.mac-shell .download-card .field-label.spaced { margin-top: 22px; }
+.mac-shell .url-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 6px 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--mac-fill);
+  box-shadow: inset 0 0 0 1px var(--mac-separator);
+  color: var(--mac-muted);
+}
+.mac-shell .url-input:focus-within {
+  box-shadow: inset 0 0 0 1px rgba(250, 35, 59, 0.7), 0 0 0 3px rgba(250, 35, 59, 0.18);
+}
+.mac-shell .url-input input#youtube-url {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--mac-text);
+  font-size: 14px;
+}
+.mac-shell .url-input input#youtube-url:focus-visible { box-shadow: none; }
+.mac-shell .url-input .url-tool {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--mac-muted);
+  cursor: pointer;
+}
+.mac-shell .url-input .url-tool:hover { background: var(--mac-hover); color: var(--mac-text); }
+.mac-shell .url-input .secondary { order: 3; min-height: 32px; }
+.mac-shell .url-input .secondary:disabled,
+.mac-shell .download-card .primary:disabled {
+  background: var(--mac-tint);
+  color: var(--mac-faint);
+  box-shadow: none;
+  cursor: default;
+}
+
+.mac-shell .format-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mac-shell .format-option {
+  display: grid;
+  grid-template-columns: 36px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 12px 16px;
+  border: 1px solid var(--mac-separator);
+  border-radius: 12px;
+  background: var(--mac-fill);
+  box-shadow: none;
+  text-align: left;
+}
+.mac-shell .format-option .format-symbol {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--mac-tint);
+  color: var(--mac-ink);
+}
+.mac-shell .format-option strong { display: block; font-size: 14px; }
+.mac-shell .format-option small { font-size: 12px; }
+.mac-shell .format-option.selected {
+  border-color: rgba(250, 35, 59, 0.55);
+  background: rgba(250, 35, 59, 0.07);
+  box-shadow: 0 0 0 3px rgba(250, 35, 59, 0.1);
+}
+.mac-shell .format-option.selected .format-symbol { background: var(--mac-red); color: #fff; }
+
+.mac-shell .download-configuration {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px 24px;
+  align-items: start;
+}
+.mac-shell .download-quality select { width: 100%; height: 38px; font-size: 13.5px; }
+.mac-shell .download-quality .field-note { margin: 8px 0 0; font-size: 12px; line-height: 1.45; color: var(--mac-muted); }
+.mac-shell .playlist-options {
+  display: grid;
+  gap: 10px;
+  margin-top: 22px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--mac-fill);
+}
+.mac-shell .playlist-options .indented-options {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding-left: 28px;
+}
+.mac-shell .playlist-options .check-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 13px;
+}
+.mac-shell .playlist-options .check-line > span { display: inline-flex; align-items: center; gap: 8px; }
+.mac-shell .playlist-options .check-line input:disabled + span { opacity: 0.45; }
+.mac-shell .destination {
+  display: grid;
+  grid-template-columns: 20px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  color: var(--mac-muted);
+}
+.mac-shell .destination > div { display: grid; gap: 2px; min-width: 0; }
+.mac-shell .destination small { font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; }
+.mac-shell .destination span { overflow: hidden; color: var(--mac-text); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.mac-shell .start-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.mac-shell .start-button > svg:last-child { margin-left: auto; }
+.mac-shell .start-button > svg:first-child { margin-right: auto; }
+@media (max-width: 860px) {
+  .mac-shell .format-grid,
+  .mac-shell .download-configuration { grid-template-columns: 1fr; }
+}
+[data-theme="dark"] .mac-shell .format-option.selected { background: rgba(250, 35, 59, 0.12); }
+[data-theme="dark"] .mac-shell .url-input .secondary:disabled,
+[data-theme="dark"] .mac-shell .download-card .primary:disabled { background: rgba(255, 255, 255, 0.06); color: rgba(255, 255, 255, 0.32); }
+
+/* ==========================================================================
+   Toolbar alignment: caption buttons, title and toolbar actions share one
+   centre line (26px from the top of the window).
+   ========================================================================== */
+.mac-toolbar { height: 52px; padding: 0 20px 0 24px; }
+.win-caption { top: 6px; right: 6px; gap: 2px; }
+.win-caption-btn { width: 44px; height: 40px; border-radius: 8px; }
+.mac-shell .mac-toolbar { padding-right: 160px; }
+.mac-toolbar-button { min-height: 30px; padding: 0 14px; border-radius: 15px; font-size: 12.5px; }
+
+/* ==========================================================================
+   Sidebar — larger rows, and a collapsible icon rail.
+   ========================================================================== */
+:root[data-sidebar="collapsed"] .app-shell.mac-shell { --mac-sidebar-w: 68px; }
+.app-shell.mac-shell { transition: grid-template-columns 0.22s ease; }
+.mac-sidebar-top {
+  justify-content: space-between;
+  gap: 8px;
+  height: 52px;
+  padding: 0 10px 0 18px;
+}
+.mac-sidebar-logo { height: 24px; }
+.mac-sidebar-mark { width: 30px; height: 30px; object-fit: contain; }
+.mac-sidebar-toggle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--mac-ink);
+  box-shadow: none;
+  cursor: pointer;
+}
+.mac-sidebar-toggle:hover { background: var(--mac-hover); color: var(--mac-text); }
+.mac-nav { gap: 16px; padding: 8px 10px 12px; }
+.mac-nav-item { height: 34px; min-height: 34px; gap: 11px; padding: 0 10px; font-size: 14px; border-radius: 8px; }
+.mac-nav-heading { padding: 0 10px; font-size: 11.5px; }
+.mac-profile-main { font-size: 14px; min-height: 40px; }
+.mac-avatar { width: 28px; height: 28px; }
+.mac-icon-button { width: 32px; height: 32px; min-width: 32px; min-height: 32px; border-radius: 8px; }
+
+/* Collapsed rail */
+.mac-sidebar.collapsed .mac-sidebar-top {
+  flex-direction: column;
+  justify-content: center;
+  height: auto;
+  padding: 14px 0 6px;
+  gap: 10px;
+}
+.mac-sidebar.collapsed .mac-nav { align-items: center; padding: 6px 8px 12px; gap: 12px; }
+.mac-sidebar.collapsed .mac-nav-group { align-items: center; width: 100%; }
+.mac-sidebar.collapsed .mac-nav-heading { justify-content: center; height: 1px; margin: 2px 10px; padding: 0; background: var(--mac-separator); font-size: 0; }
+.mac-sidebar.collapsed .mac-nav-heading > *,
+.mac-sidebar.collapsed .mac-nav-item > span,
+.mac-sidebar.collapsed .mac-profile-name { display: none; }
+.mac-sidebar.collapsed .mac-nav-item { position: relative; justify-content: center; width: 44px; height: 40px; padding: 0; }
+.mac-sidebar.collapsed .mac-badge {
+  position: absolute;
+  top: 4px;
+  right: 3px;
+  min-width: 16px;
+  padding: 1px 4px;
+  font-size: 9px;
+}
+.mac-sidebar.collapsed .mac-profile { flex-direction: column; gap: 6px; padding: 8px 0 12px; }
+.mac-sidebar.collapsed .mac-profile-main { flex: 0 0 auto; justify-content: center; padding: 4px; }
