@@ -1,4 +1,5 @@
-import { useDeferredValue, useMemo, useState, useRef, useEffect } from "react";
+import { useDeferredValue, useMemo, useState, useRef, useEffect, useCallback } from "react";
+import { useDismiss } from "../hooks/useDismiss";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Play,
@@ -138,6 +139,8 @@ export default function Library({
   const s = useMusic();
   const filter = useApp((state) => state.libraryTab);
   const [sortOpen, setSortOpen] = useState(false);
+  const sortRef = useRef<HTMLDivElement>(null);
+  useDismiss(sortRef, sortOpen, useCallback(() => setSortOpen(false), []));
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => setSlot(document.getElementById("mac-toolbar-actions")), []);
   useEffect(() => {
@@ -210,9 +213,9 @@ export default function Library({
         const actions = (
           <div className="mac-library-actions">
             {(!playlistPage || selected) && <>
-              <div className="mac-menu-anchor">
+              <div className="mac-menu-anchor" ref={sortRef}>
                 <button className={`mac-round-button ${sortOpen ? "active" : ""}`} aria-label="Sort and filter" aria-expanded={sortOpen} title="Sort" onClick={() => setSortOpen((v) => !v)}><ListFilter size={15} /></button>
-                {sortOpen && <div className="mac-menu" role="menu" onMouseLeave={() => setSortOpen(false)}>
+                {sortOpen && <div className="mac-menu" role="menu">
                   <div className="mac-menu-label">Sort By</div>
                   {([["added", "Recently Added"], ["title", "Title"], ["artist", "Artist"]] as const).map(([value, label]) => (
                     <button key={value} role="menuitemradio" aria-checked={sort === value} onClick={() => { setSort(value); setSortOpen(false); }}><Check size={13} style={{ visibility: sort === value ? "visible" : "hidden" }} />{label}</button>

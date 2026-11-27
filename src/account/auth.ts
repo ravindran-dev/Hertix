@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { User } from '@supabase/supabase-js';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { cloud, requireCloud, passwordError } from './client';
+import { cloud, requireCloud, passwordError, supabaseUrl, supabaseKey } from './client';
 export type AuthStatus = 'initializing' | 'signed-out' | 'signing-in' | 'authenticated' | 'refreshing' | 'offline' | 'expired' | 'recovery';
 export const useAccount = create<{ status: AuthStatus; user: User | null; error: string | null }>(() => ({ status: cloud ? 'initializing' : 'signed-out', user: null, error: null }));
 let generation = 0;
@@ -78,8 +78,22 @@ export async function signOut(others = false) {
 export type Provider = 'google' | 'github';
 /** Loopback redirect; add it to Supabase Auth > URL Configuration > Redirect URLs. */
 export const OAUTH_REDIRECT = 'http://127.0.0.1:47821/auth/callback';
+const PROVIDER_NAMES: Record<Provider, string> = { google: 'Google', github: 'GitHub' };
+let providerCache: Promise<Record<string, boolean>> | null = null;
+/** Which OAuth providers the Supabase project has switched on (public endpoint). */
+export function enabledProviders(): Promise<Record<string, boolean>> {
+  if (!cloud) return Promise.resolve({});
+  providerCache ??= fetch(`${supabaseUrl}/auth/v1/settings`, { headers: { apikey: supabaseKey } })
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+    .then((body: { external?: Record<string, boolean> }) => body.external ?? {})
+    .catch((e) => { providerCache = null; throw e; });
+  return providerCache;
+}
 export async function signInWithProvider(provider: Provider) {
   const auth = requireCloud().auth;
+  // Never send people to a raw "provider is not enabled" page in the browser.
+  const enabled = await enabledProviders().catch(() => null);
+  if (enabled && !enabled[provider]) throw new Error(`${PROVIDER_NAMES[provider]} sign-in isn't enabled for Hertix yet. Use email instead.`);
   useAccount.setState({ status: 'signing-in', error: null });
   try {
     if (!isTauri()) {

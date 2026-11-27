@@ -4,6 +4,8 @@ const env = (import.meta as ImportMeta & { env: Record<string, string> }).env;
 const url = env.VITE_SUPABASE_URL || '';
 const key = env.VITE_SUPABASE_PUBLISHABLE_KEY || '';
 const memory = new Map<string, string>();
+export const supabaseUrl = url;
+export const supabaseKey = key;
 export const configured = /^https:\/\/[^/]+$/.test(url) && !!key;
 export const cloud = configured ? createClient(url, key, {
   auth: {
