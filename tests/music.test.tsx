@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
 import { afterEach } from "vitest";
 import { useMusic, importTrack } from "../src/stores/music";
 import type { Track } from "../src/stores/music";
 import Library, { PlayerSettings } from "../src/pages/Library";
 import { Player } from "../src/components/Player";
 import { call } from "../src/api";
+import { useApp } from "../src/stores/app";
 vi.mock("../src/api", () => ({
   call: vi.fn(),
   desktop: true,
@@ -22,6 +23,7 @@ const tracks: Track[] = ["Alpha", "Beta", "Gamma"].map((title, i) => ({
   favorite: false,
 }));
 beforeEach(() => {
+  useApp.setState({ libraryTab: "Songs", inspector: null });
   useMusic.setState({
     tracks,
     queue: [],
@@ -109,7 +111,7 @@ describe("library and player integration", () => {
   it("toggles favorites and filters the result", () => {
     render(<Library />);
     fireEvent.click(screen.getByRole("button", { name: "Favorite Alpha" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Favorites" }));
+    act(() => useApp.getState().showLibrary("Favorites"));
     expect(screen.getByText("Alpha")).toBeInTheDocument();
     expect(screen.queryByText("Beta")).not.toBeInTheDocument();
   });

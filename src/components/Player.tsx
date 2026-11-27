@@ -1,7 +1,6 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
 import {
   Play,
   Pause,
@@ -17,9 +16,6 @@ import {
   ChevronUp,
   ChevronDown,
   LoaderCircle,
-  ListMusic,
-  Maximize2,
-  VolumeX,
   Globe,
 } from "lucide-react";
 import {
@@ -28,12 +24,12 @@ import {
   startAudioService,
   importTrack,
   usePlaybackTime,
-  togglePlayerPanel,
   toggleShuffle,
 } from "../stores/music";
 import type { Track } from "../stores/music";
 import { useApp } from "../stores/app";
 import { call, desktop } from "../api";
+import { PlaybackPill } from "./mac/Playback";
 export const clock = (n: number) =>
   `${Math.floor((n || 0) / 60)}:${String(Math.floor((n || 0) % 60)).padStart(2, "0")}`;
 export function Artwork({
@@ -259,7 +255,7 @@ export function Player({ mini = false }: { mini?: boolean }) {
     <aside
       className={
         mini
-          ? "floating-player win-transport"
+          ? "mac-player-host"
           : `now-playing ${s.overlay ? "expanded-player" : ""}`
       }
       aria-label={mini ? "Mini player" : "Now Playing"}
@@ -276,7 +272,7 @@ export function Player({ mini = false }: { mini?: boolean }) {
           </button>
         </div>
       )}
-      {mini ? <TransportBar track={track} /> : <>
+      {mini ? <PlaybackPill track={track} /> : <>
       <Artwork track={track} /><div className="playing-meta"><strong>{track?.title || "A little quiet, for now."}</strong><p>{track?.artist || "Play a track from your library"}</p></div>
       {track && (
         <button
@@ -490,46 +486,12 @@ export function Player({ mini = false }: { mini?: boolean }) {
       )}
     </aside>
   );
-  if (mini) return createPortal(content, document.body);
+  if (mini) return content;
   return createPortal(<div className="player-overlay"><button className="player-overlay-scrim" aria-label="Close player" onClick={() => useMusic.setState({ overlay: false })} />{content}</div>, document.body);
 }
 
-/** Windows-style full-width transport bar: track info, transport/seek, and window-level actions. */
-function TransportBar({ track }: { track?: Track }) {
-  const s = useMusic();
-  const muted = s.volume === 0;
-  const lastVolume = useRef(0.8);
-  const openPanel = (lyricsView: boolean) =>
-    useMusic.setState({ overlay: true, panel: true, lyricsView });
-  return (
-    <>
-      <div className="win-transport-track">
-        <button className="mini-track-hit" onClick={togglePlayerPanel} aria-label="Open Now Playing" title="Open Now Playing">
-          <Artwork track={track} small />
-          <span className="playing-meta"><strong>{track?.title || "A little quiet, for now."}</strong><small>{track?.artist || "Play a track from your library"}</small></span>
-        </button>
-        {track && (
-          <button className={`icon-button ${track.favorite ? "accent" : ""}`} aria-label="Favorite current track" title={track.favorite ? "Remove from favorites" : "Add to favorites"} aria-pressed={track.favorite} onClick={() => s.favorite(track.id)}>
-            <Heart size={17} fill={track.favorite ? "currentColor" : "none"} />
-          </button>
-        )}
-      </div>
-      <div className="win-transport-center"><Controls /><Progress /></div>
-      <div className="win-transport-actions">
-        <button className="icon-button" aria-label="Show lyrics" title="Lyrics (Ctrl+L)" onClick={() => openPanel(true)}><AlignLeft size={17} /></button>
-        <button className="icon-button" aria-label="Show queue" title="Queue" onClick={() => openPanel(false)}><ListMusic size={17} /></button>
-        <button className="icon-button" aria-label={muted ? "Unmute" : "Mute"} title={muted ? "Unmute" : "Mute"} onClick={() => { if (!muted) lastVolume.current = s.volume; useMusic.setState({ volume: muted ? lastVolume.current || 0.8 : 0 }); }}>
-          {muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
-        </button>
-        <input className="win-volume" aria-label="Mini player volume" title={`Volume ${Math.round(s.volume * 100)}%`} type="range" min="0" max="1" step=".01" value={s.volume} style={{ "--fill": `${s.volume * 100}%` } as CSSProperties} onChange={(e) => useMusic.setState({ volume: +e.target.value })} />
-        <button className="icon-button" aria-label="Expand player" title="Now Playing" onClick={togglePlayerPanel}><Maximize2 size={16} /></button>
-      </div>
-    </>
-  );
-}
-
 const onlineAttempts = new Set<string>();
-function Lyrics({ track }: { track?: Track }) {
+export function Lyrics({ track }: { track?: Track }) {
   const position = usePlaybackTime((s) => s.position);
   const [follow, setFollow] = useState(true);
   const [language, setLanguage] = useState("auto");
@@ -633,7 +595,7 @@ function Lyrics({ track }: { track?: Track }) {
           ))}
         </>
       ) : (
-        !searching && <p>
+        !searching && <p className="lyrics-empty">
           {notFound ? "No synced lyrics were found online for this track. " : "No lyrics yet. "}
           You can place an .lrc file beside the audio file with the same
           filename, or transcribe the track on this device.

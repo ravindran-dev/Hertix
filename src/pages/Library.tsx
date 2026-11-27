@@ -11,7 +11,11 @@ import {
   FolderOpen,
   ListMusic,
   Shuffle,
+  ListFilter,
+  Check,
+  Star,
 } from "lucide-react";
+import { createPortal } from "react-dom";
 import { useMusic, importTrack } from "../stores/music";
 import type { Track } from "../stores/music";
 import { perform, useApp } from "../stores/app";
@@ -134,10 +138,15 @@ export default function Library({
   playlistPage?: boolean;
 }) {
   const s = useMusic();
-  const navigate = useApp((state) => state.navigate);
-  const [filter, setFilter] = useState(
-    sessionStorage.getItem("ythub-library-filter") || "Songs",
-  );
+  const filter = useApp((state) => state.libraryTab);
+  const [sortOpen, setSortOpen] = useState(false);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setSlot(document.getElementById("mac-toolbar-actions")), []);
+  useEffect(() => {
+    const open = () => { setSaveQueue(false); setName(""); setCreate(true); };
+    window.addEventListener("hertix:new-playlist", open);
+    return () => window.removeEventListener("hertix:new-playlist", open);
+  }, []);
   const [query, setQuery] = useState("");
   const search = useDeferredValue(query.toLowerCase());
   const [sort, setSort] = useState("added");
@@ -172,6 +181,8 @@ export default function Library({
             ? playlist.tracks.indexOf(a.id) - playlist.tracks.indexOf(b.id)
             : sort === "title"
               ? a.title.localeCompare(b.title)
+              : sort === "artist"
+                ? a.artist.localeCompare(b.artist) || a.album.localeCompare(b.album)
               : filter === "Recently Played"
                 ? (b.played || 0) - (a.played || 0)
                 : b.added - a.added,
@@ -197,25 +208,29 @@ export default function Library({
   const visible = rows.slice(start, start + 22);
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <div className="eyebrow">MADE FOR YOUR OFFLINE MOMENTS</div>
-          <h1>
-            {playlistPage
-              ? playlist?.title || "Your playlists"
-              : "Music Library"}
-          </h1>
-          <p>
-            {playlistPage
-              ? "Collections with a soundtrack of their own."
-              : `${s.tracks.length} songs · Always within reach.`}
-          </p>
-        </div>
-        <button className="primary" onClick={() => void importAudio()}>
-          <Plus size={16} />
-          Import music
-        </button>
-      </div>
+      {(() => {
+        const actions = (
+          <div className="mac-library-actions">
+            {(!playlistPage || selected) && <>
+              <div className="mac-menu-anchor">
+                <button className={`mac-round-button ${sortOpen ? "active" : ""}`} aria-label="Sort and filter" aria-expanded={sortOpen} title="Sort" onClick={() => setSortOpen((v) => !v)}><ListFilter size={15} /></button>
+                {sortOpen && <div className="mac-menu" role="menu" onMouseLeave={() => setSortOpen(false)}>
+                  <div className="mac-menu-label">Sort By</div>
+                  {([["added", "Recently Added"], ["title", "Title"], ["artist", "Artist"]] as const).map(([value, label]) => (
+                    <button key={value} role="menuitemradio" aria-checked={sort === value} onClick={() => { setSort(value); setSortOpen(false); }}><Check size={13} style={{ visibility: sort === value ? "visible" : "hidden" }} />{label}</button>
+                  ))}
+                </div>}
+              </div>
+              <label className="mac-find">
+                <Search size={13} />
+                <input id="library-search" aria-label="Search music" placeholder={`Find in ${playlistPage ? "Playlist" : filter}`} value={query} onChange={(e) => { setQuery(e.target.value); setScroll(0); }} />
+              </label>
+            </>}
+            <button className="mac-round-button" aria-label="Import music" title="Import music" onClick={() => void importAudio()}><Plus size={16} /></button>
+          </div>
+        );
+        return slot ? createPortal(actions, slot) : actions;
+      })()}
       {playlistPage ? (
         <>
           <div className="button-row">
@@ -251,30 +266,16 @@ export default function Library({
             )}
           </div>
           {!selected && (
-            <div className="playlist-grid">
+            <div className="mac-album-grid">
               {s.playlists.map((p) => (
-                <button
-                  className="playlist-card"
+                <AlbumCard
                   key={p.id}
-                  onClick={() => {
-                    setSelected(p.id);
-                    setScroll(0);
-                  }}
-                >
-                  <Artwork track={s.tracks.find((t) => t.id === p.tracks[0])} />
-                  <strong>{p.title}</strong>
-                  <small>
-                    {p.tracks.length} songs ·{" "}
-                    {clock(
-                      p.tracks.reduce(
-                        (n, id) =>
-                          n +
-                          (s.tracks.find((t) => t.id === id)?.duration || 0),
-                        0,
-                      ),
-                    )}
-                  </small>
-                </button>
+                  track={s.tracks.find((t) => t.id === p.tracks[0])}
+                  title={p.title}
+                  subtitle={`${p.tracks.length} ${p.tracks.length === 1 ? "song" : "songs"} · ${clock(p.tracks.reduce((n, id) => n + (s.tracks.find((t) => t.id === id)?.duration || 0), 0))}`}
+                  onPlay={() => p.tracks.length && s.play(p.tracks[0], p.tracks)}
+                  onOpen={() => { setSelected(p.id); setScroll(0); }}
+                />
               ))}
               {!s.playlists.length && (
                 <div className="card empty">
@@ -353,91 +354,28 @@ export default function Library({
           )}
         </>
       ) : (
-        <div
-          className="library-tabs"
-          role="tablist"
-          aria-label="Library category"
-        >
-          {[
-            "Songs",
-            "Playlists",
-            "Albums",
-            "Artists",
-            "Favorites",
-            "Recently Added",
-            "Recently Played",
-            "Folders",
-          ].map((tab) => (
-            <button
-              role="tab"
-              aria-selected={filter === tab}
-              className={filter === tab ? "selected" : ""}
-              key={tab}
-              onClick={() => {
-                if (tab === "Playlists") {
-                  navigate("playlists");
-                  return;
-                }
-                setFilter(tab);
-                setScroll(0);
-                sessionStorage.setItem("ythub-library-filter", tab);
-              }}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
+        null
       )}
       {(!playlistPage || selected) && (
         <>
-          <div className="library-toolbar">
-            <label className="search-field">
-              <Search size={16} />
-              <input
-                id="library-search"
-                aria-label="Search music"
-                placeholder="Search songs, albums, artists…"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setScroll(0);
-                }}
-              />
-            </label>
-            <select
-              aria-label="Sort music"
-              value={sort}
-              onChange={(e) => setSort(e.target.value)}
-            >
-              <option value="added">Recently added</option>
-              <option value="title">Title A–Z</option>
-            </select>
-          </div>
-          {grouped && !playlistPage ? (
-            <div className="playlist-grid">
-              {groups.slice(0, groupLimit).map(([name, tracks]) => (
-                <button
-                  className="playlist-card"
-                  key={name}
-                  onClick={() =>
-                    s.play(
-                      tracks[0].id,
-                      tracks.map((t) => t.id),
-                    )
-                  }
-                >
-                  <Artwork track={tracks[0]} />
-                  <strong>{name}</strong>
-                  <small>{tracks.length} songs · Play collection</small>
-                </button>
+          {(grouped || filter === "Recently Added") && !playlistPage ? (
+            <div className={`mac-album-grid ${filter === "Artists" ? "artists" : ""}`}>
+              {(filter === "Recently Added"
+                ? rows.slice(0, groupLimit).map((t) => [t.title, [t]] as [string, Track[]])
+                : groups.slice(0, groupLimit)
+              ).map(([name, tracks]) => (
+                <AlbumCard
+                  key={filter === "Recently Added" ? tracks[0].id : name}
+                  track={tracks[0]}
+                  title={filter === "Folders" ? name.split(/[\\/]/).pop() || name : name}
+                  subtitle={filter === "Albums" || filter === "Recently Added" ? tracks[0].artist : `${tracks.length} ${tracks.length === 1 ? "song" : "songs"}`}
+                  favorite={tracks.some((t) => t.favorite)}
+                  onPlay={() => s.play(tracks[0].id, filter === "Recently Added" ? rows.map((t) => t.id) : tracks.map((t) => t.id))}
+                  onOpen={() => filter === "Recently Added" ? setTrack(tracks[0]) : s.play(tracks[0].id, tracks.map((t) => t.id))}
+                />
               ))}
-              {groups.length > groupLimit && (
-                <button
-                  className="secondary"
-                  onClick={() => setGroupLimit((n) => n + 200)}
-                >
-                  Show more collections ({groups.length - groupLimit} remaining)
-                </button>
+              {(filter === "Recently Added" ? rows.length : groups.length) > groupLimit && (
+                <button className="secondary mac-more" onClick={() => setGroupLimit((n) => n + 200)}>Show more</button>
               )}
             </div>
           ) : (
@@ -728,6 +666,20 @@ export default function Library({
     </>
   );
 }
+/** Square artwork card with title/subtitle, like the Music app's album grid. */
+function AlbumCard({ track, title, subtitle, favorite = false, onPlay, onOpen }: { track?: Track; title: string; subtitle: string; favorite?: boolean; onPlay: () => void; onOpen: () => void }) {
+  return (
+    <div className="mac-album">
+      <div className="mac-album-art">
+        <button className="mac-album-open" aria-label={`Open ${title}`} onClick={onOpen}><Artwork track={track} /></button>
+        <button className="mac-album-play" aria-label={`Play ${title}`} title="Play" onClick={onPlay}><Play size={15} fill="currentColor" /></button>
+      </div>
+      <button className="mac-album-title" onClick={onOpen} title={title}><span>{title}</span>{favorite && <Star size={10} fill="currentColor" className="mac-album-star" />}</button>
+      <div className="mac-album-subtitle" title={subtitle}>{subtitle}</div>
+    </div>
+  );
+}
+
 export function PlayerSettings() {
   const s = useMusic();
   const effectsSupported = usePlaybackTime((s) => s.effectsSupported);

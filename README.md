@@ -30,9 +30,10 @@ Queue policies, storage mechanisms and platform integration differ between Andro
 
 ### Windows desktop
 
-- Same Hertix identity as Android (true-black canvas, violet → magenta accents, frosted glass) arranged for Windows: a collapsible left navigation pane, scrolling content area and a full-width transport bar with seek, volume, mute, lyrics and queue.
+- A light, music-app style window: frameless with Windows minimize/maximize/close buttons, an inset sidebar (Search, Home, Explore, Downloads, History, Library views and your playlists), a toolbar with “Find in …” search and sort, and a square-artwork album grid.
+- A floating frosted playback bar (shuffle, previous, play/pause, next, repeat, now-playing display with seek, lyrics, up next and volume) and a right-hand panel for lyrics or the queue.
 - Synchronized lyrics are looked up online (LRCLIB, matched like the Android app) when no adjacent `.lrc` exists, cached for offline playback, with on-device transcription as a fallback.
-- Keyboard: `Ctrl+1`–`Ctrl+5` pages, `Ctrl+F` search, `Ctrl+B` sidebar, `Ctrl+L` lyrics, `Space` play/pause, `Ctrl+←/→` previous/next, `Ctrl+,` settings.
+- Keyboard: `Ctrl+1`–`Ctrl+5` pages, `Ctrl+F` search, `Ctrl+L` lyrics, `Space` play/pause, `Ctrl+←/→` previous/next, `Ctrl+,` settings.
 
 ### Native Android music
 
