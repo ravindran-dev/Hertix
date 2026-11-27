@@ -133,14 +133,16 @@ export default function DiscoverySearch() {
         {query && <button className="icon-button" type="button" aria-label="Clear search" onClick={() => setQuery("")}>×</button>}
         <span className="search-shortcut">Ctrl F</span>
       </form>
+      <div className="discovery-toolbar">
       <div className="desktop-search-sources" role="tablist" aria-label="Search source">
         <button role="tab" aria-selected={source === "youtube"} className={source === "youtube" ? "selected" : ""} onClick={() => setSource("youtube")}><ArrowUpRight size={16} /> YouTube</button>
         <button role="tab" aria-selected={source === "library"} className={source === "library" ? "selected" : ""} onClick={() => setSource("library")}><Music2 size={16} /> Library</button>
       </div>
-      {source === "youtube" && <>
-      <div className="library-tabs discovery-filters" role="group" aria-label="Search category">
+      {source === "youtube" && <div className="library-tabs discovery-filters" role="group" aria-label="Search category">
         {(desktop ? desktopFilters : filters).map((item) => <button key={item} className={filter === item ? "selected" : ""} aria-pressed={filter === item} onClick={() => setFilter(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}
+      </div>}
       </div>
+      {source === "youtube" && <>
       <div className="discovery-heading">
         <h2>{query.trim().length >= 2 ? `Results for “${query.trim()}”` : "Start with a song, artist or video"}</h2>
         {items.length > 0 && <span>{items.length} results</span>}

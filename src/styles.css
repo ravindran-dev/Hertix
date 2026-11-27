@@ -4107,3 +4107,50 @@ main > footer { display: none; }
   .win-shell .win-sidebar-head { justify-content: center; }
   .win-transport-actions .icon-button[aria-label="Show queue"] { display: none; }
 }
+
+/* Windows content surfaces: pages sit directly on the window backdrop (no opaque
+   panel that stops at the content height), and toolbar controls share one row. */
+.win-shell main { background: transparent; }
+.win-shell .discovery-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin: 16px 0 6px;
+}
+.win-shell .discovery-toolbar .desktop-search-sources {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(112px, auto);
+  gap: 2px;
+  width: auto;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid #ffffff14;
+  border-radius: 10px;
+  background: #ffffff08;
+}
+.win-shell .discovery-toolbar .desktop-search-sources button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.win-shell .discovery-toolbar .desktop-search-sources button:hover:not(.selected) { background: #ffffff0a; color: var(--text); }
+.win-shell .discovery-toolbar .discovery-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.win-shell .discovery-toolbar .discovery-filters button { min-height: 32px; padding: 0 14px; font-size: 13px; }
+:root[data-theme="light"] .win-shell .discovery-toolbar .desktop-search-sources { border-color: #1719231a; background: #ffffffb3; }
+/* Empty playlist state spans the whole grid instead of one narrow tile. */
+.win-shell .playlist-grid > .card.empty { grid-column: 1 / -1; min-height: 0; padding: 40px 24px; text-align: center; align-items: center; }
+/* Checkbox rows inside audio effects keep the box beside its label. */
+.audio-effects > label.check-line { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+/* One label size across settings: field captions and checkbox rows match. */
+.win-shell .player-settings .settings-grid > label { font-size: 13px; color: var(--text); }
+.win-shell .player-settings .settings-grid > label:not(.check-line) { display: flex; flex-direction: column; gap: 8px; color: var(--muted); font-weight: 500; }

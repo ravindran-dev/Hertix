@@ -795,6 +795,19 @@ export function PlayerSettings() {
             ))}
           </select>
         </label>
+        <label>
+          Skip interval
+          <select
+            value={s.settings.skip}
+            onChange={(e) => change("skip", +e.target.value)}
+          >
+            {[5, 10, 15, 30, 60].map((n) => (
+              <option key={n} value={n}>
+                {n} seconds
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="check-line">
           <input
             type="checkbox"
@@ -810,19 +823,6 @@ export function PlayerSettings() {
             onChange={(e) => change("resume", e.target.checked)}
           />
           <span>Restore last track and queue after restart</span>
-        </label>
-        <label>
-          Skip interval
-          <select
-            value={s.settings.skip}
-            onChange={(e) => change("skip", +e.target.value)}
-          >
-            {[5, 10, 15, 30, 60].map((n) => (
-              <option key={n} value={n}>
-                {n} seconds
-              </option>
-            ))}
-          </select>
         </label>
       </div>
       <h3>Audio effects</h3>
