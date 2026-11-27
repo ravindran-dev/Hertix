@@ -226,7 +226,12 @@ export default function SettingsPage({
           <Diagnostics />
           <section className="card settings-card">
             <h2>General</h2>
-            <p className="muted">Storage and everyday behavior.</p>
+            <p className="muted">Appearance, storage, and everyday behavior.</p>
+            {select("theme", "Appearance", [
+              ["light", "Light"],
+              ["dark", "Dark"],
+              ["system", "Match Windows"],
+            ])}
             {text("downloadDir", "Download folder", undefined, true)}
             {text(
               "tempDir",

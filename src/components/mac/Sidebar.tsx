@@ -83,7 +83,8 @@ export default function Sidebar({ activeDownloads }: { activeDownloads: number }
   return (
     <aside className="mac-sidebar" aria-label="Sidebar">
       <div className="mac-sidebar-top" data-tauri-drag-region>
-        <img className="mac-sidebar-logo" src="/hertix-logo-light.png" alt="Hertix" data-tauri-drag-region />
+        <img className="mac-sidebar-logo on-light" src="/hertix-logo-light.png" alt="Hertix" data-tauri-drag-region />
+        <img className="mac-sidebar-logo on-dark" src="/hertix-logo.png" alt="" aria-hidden="true" data-tauri-drag-region />
       </div>
       <nav className="mac-nav" aria-label="Main navigation">
         <div className="mac-nav-group">

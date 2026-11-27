@@ -197,9 +197,15 @@ export default function App() {
     };
   }, [setDb, refresh]);
   useEffect(() => {
-    // The Music-style window uses a single light appearance.
-    document.documentElement.dataset.theme = "light";
-  }, []);
+    const theme = db?.settings.theme || "light";
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () =>
+      (document.documentElement.dataset.theme =
+        theme === "system" ? (media.matches ? "dark" : "light") : theme === "dark" ? "dark" : "light");
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [db?.settings.theme]);
   const count = db?.jobs.filter((j) => active(j.status)).length || 0;
   const job = db?.jobs.find((j) => j.id === selected) || selectedJob;
   const libraryTab = useApp((a) => a.libraryTab);
