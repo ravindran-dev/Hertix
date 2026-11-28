@@ -99,6 +99,33 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
 }
 
+/// Give the window its large (taskbar / Alt+Tab) icon from the exe's embedded
+/// app icon. Tauri sets only the small icon, so Windows otherwise falls back to
+/// a cached, possibly outdated, copy of the exe icon.
+#[cfg(windows)]
+pub fn set_large_icon(hwnd: *mut std::ffi::c_void) {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, IMAGE_ICON, SM_CXICON, SM_CYICON,
+        WM_SETICON,
+    };
+    const APP_ICON_ID: usize = 32512; // tauri_utils WINDOWS_APP_ICON_RESOURCE_ID
+    unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        let icon = LoadImageW(
+            module,
+            APP_ICON_ID as *const u16,
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXICON),
+            GetSystemMetrics(SM_CYICON),
+            0,
+        );
+        if !icon.is_null() {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon as isize);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

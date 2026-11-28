@@ -538,6 +538,10 @@ fn main() {
                 // shows the current logo rather than Windows' cached exe icon.
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.set_icon(icon.clone());
+                    #[cfg(windows)]
+                    if let Ok(hwnd) = w.hwnd() {
+                        desktop::set_large_icon(hwnd.0);
+                    }
                 }
             }
             tray.build(app)?;
