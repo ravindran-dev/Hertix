@@ -9,33 +9,144 @@ fn entry(key: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new("dev.ravindran.ythub.auth", key)
         .map_err(|_| "Secure credential storage unavailable".into())
 }
+/// Windows Credential Manager holds at most 2560 bytes (1280 UTF-16 units) per
+/// credential, but a Supabase session is usually larger. Long secrets are split
+/// across numbered entries; the main entry then holds only a small marker.
+const CHUNK_UNITS: usize = 1000;
+const CHUNK_MARKER: &str = "hertix-chunks:";
+
+fn part_key(key: &str, index: usize) -> String {
+    format!("{key}-part{index}")
+}
+
+fn split_secret(value: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut units = 0;
+    for c in value.chars() {
+        let width = c.len_utf16();
+        if units + width > CHUNK_UNITS {
+            parts.push(std::mem::take(&mut current));
+            units = 0;
+        }
+        current.push(c);
+        units += width;
+    }
+    if !current.is_empty() || parts.is_empty() {
+        parts.push(current);
+    }
+    parts
+}
+
+fn stored_parts(main: &str) -> Option<usize> {
+    main.strip_prefix(CHUNK_MARKER)?
+        .parse()
+        .ok()
+        .filter(|n| (1..=80).contains(n))
+}
+
+fn read_secret(key: &str) -> Result<Option<String>, String> {
+    let main = match entry(key)?.get_password() {
+        Ok(value) => value,
+        Err(keyring::Error::NoEntry) => return Ok(None),
+        Err(_) => return Err("Unable to read secure session".into()),
+    };
+    let Some(count) = stored_parts(&main) else {
+        return Ok(Some(main));
+    };
+    let mut value = String::new();
+    for index in 0..count {
+        match entry(&part_key(key, index))?.get_password() {
+            Ok(part) => value.push_str(&part),
+            // A missing part means an interrupted write: treat as signed out.
+            Err(keyring::Error::NoEntry) => return Ok(None),
+            Err(_) => return Err("Unable to read secure session".into()),
+        }
+    }
+    Ok(Some(value))
+}
+
+fn delete_secret(key: &str) -> Result<(), String> {
+    let main = entry(key)?;
+    if let Ok(existing) = main.get_password() {
+        for index in 0..stored_parts(&existing).unwrap_or(0) {
+            let _ = entry(&part_key(key, index))?.delete_credential();
+        }
+    }
+    match main.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err("Unable to remove secure session".into()),
+    }
+}
+
+fn write_secret(key: &str, value: &str) -> Result<(), String> {
+    if value.len() > 65536 {
+        return Err("Session exceeds storage limit".into());
+    }
+    delete_secret(key)?;
+    let parts = split_secret(value);
+    let save = |name: &str, text: &str| {
+        entry(name)?
+            .set_password(text)
+            .map_err(|_| "Unable to save secure session".to_string())
+    };
+    if parts.len() == 1 && !parts[0].starts_with(CHUNK_MARKER) {
+        return save(key, &parts[0]);
+    }
+    for (index, part) in parts.iter().enumerate() {
+        save(&part_key(key, index), part)?;
+    }
+    // Written last, so a reader never sees a marker for parts that don't exist yet.
+    save(key, &format!("{CHUNK_MARKER}{}", parts.len()))
+}
+
 #[tauri::command]
 pub async fn account_secret_read(key: String) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || match entry(&key)?.get_password() {
-        Ok(value) => Ok(Some(value)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("Unable to read secure session".into()),
+    tauri::async_runtime::spawn_blocking(move || read_secret(&key))
+        .await
+        .map_err(|_| "Credential task failed".to_string())?
+}
+#[tauri::command]
+pub async fn account_secret_write(key: String, value: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || match value {
+        Some(value) => write_secret(&key, &value),
+        None => delete_secret(&key),
     })
     .await
     .map_err(|_| "Credential task failed".to_string())?
 }
-#[tauri::command]
-pub async fn account_secret_write(key: String, value: Option<String>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let item = entry(&key)?;
-        match value {
-            Some(value) if value.len() <= 65536 => item
-                .set_password(&value)
-                .map_err(|_| "Unable to save secure session".into()),
-            Some(_) => Err("Session exceeds storage limit".into()),
-            None => match item.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-                Err(_) => Err("Unable to remove secure session".into()),
-            },
-        }
-    })
-    .await
-    .map_err(|_| "Credential task failed".to_string())?
+
+#[cfg(test)]
+mod secret_tests {
+    use super::*;
+
+    #[test]
+    fn splits_on_utf16_budget_and_rejoins() {
+        let value = "é".repeat(2500) + &"😀".repeat(700);
+        let parts = split_secret(&value);
+        assert!(parts
+            .iter()
+            .all(|p| p.encode_utf16().count() <= CHUNK_UNITS));
+        assert_eq!(parts.concat(), value);
+        assert_eq!(split_secret("short"), vec!["short".to_string()]);
+        assert_eq!(stored_parts("hertix-chunks:4"), Some(4));
+        assert_eq!(stored_parts("{\"access_token\":1}"), None);
+    }
+
+    /// Round-trips a session-sized secret through the real OS credential store.
+    /// Run with `cargo test -- --ignored` on a desktop session.
+    #[test]
+    #[ignore]
+    fn stores_large_session_in_os_keyring() {
+        let key = "sb-hertix-selftest-auth-token";
+        let session = format!("{{\"access_token\":\"{}\"}}", "x".repeat(5000));
+        write_secret(key, &session).unwrap();
+        assert_eq!(read_secret(key).unwrap().as_deref(), Some(session.as_str()));
+        write_secret(key, "small").unwrap();
+        assert_eq!(read_secret(key).unwrap().as_deref(), Some("small"));
+        delete_secret(key).unwrap();
+        assert_eq!(read_secret(key).unwrap(), None);
+    }
 }
 
 fn media_path(owner: &str, object: &str) -> Result<std::path::PathBuf, String> {

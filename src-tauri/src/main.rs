@@ -534,6 +534,11 @@ fn main() {
                 });
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
+                // Set the window's large and small icons explicitly so the taskbar
+                // shows the current logo rather than Windows' cached exe icon.
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.set_icon(icon.clone());
+                }
             }
             tray.build(app)?;
             if s.start_minimized && std::env::args().any(|a| a == "--startup") {

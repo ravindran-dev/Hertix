@@ -4,6 +4,30 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { cloud, requireCloud, passwordError, supabaseUrl, supabaseKey } from './client';
 export type AuthStatus = 'initializing' | 'signed-out' | 'signing-in' | 'authenticated' | 'refreshing' | 'offline' | 'expired' | 'recovery';
 export const useAccount = create<{ status: AuthStatus; user: User | null; error: string | null }>(() => ({ status: cloud ? 'initializing' : 'signed-out', user: null, error: null }));
+/** Turn a Supabase Auth error into a message that says what actually went wrong. */
+export function explain(error: unknown, fallback: string): Error {
+  const e = (error ?? {}) as { message?: string; code?: string; status?: number; name?: string };
+  const code = e.code || '';
+  const text = (e.message || '').toLowerCase();
+  if (e.name === 'AuthRetryableFetchError' || text.includes('failed to fetch') || text.includes('network'))
+    return new Error("Can't reach Hertix cloud. Check your internet connection and try again.");
+  if (code === 'invalid_credentials' || text.includes('invalid login credentials'))
+    return new Error("That email and password don't match an account.");
+  if (code === 'email_not_confirmed' || text.includes('email not confirmed'))
+    return new Error('Verify your email first. Enter the code we sent, or tap Resend code.');
+  if (code === 'over_email_send_rate_limit' || code === 'over_request_rate_limit' || e.status === 429)
+    return new Error('Too many attempts. Wait a minute and try again.');
+  if (code === 'email_address_not_authorized')
+    return new Error("The Hertix project can't send email to this address yet (custom SMTP isn't set up).");
+  if (code === 'signup_disabled' || text.includes('signups not allowed'))
+    return new Error('New sign-ups are turned off for Hertix right now.');
+  if (code === 'user_already_exists' || text.includes('already registered'))
+    return new Error('An account with this email already exists. Sign in instead.');
+  if (code === 'weak_password') return new Error(e.message || 'Choose a stronger password.');
+  if (code === 'otp_expired' || text.includes('expired')) return new Error('That code has expired. Request a new one.');
+  if (code === 'email_address_invalid' || text.includes('invalid email')) return new Error('Enter a valid email address.');
+  return new Error(e.message ? `${fallback} (${e.message})` : fallback);
+}
 let generation = 0;
 let started = false;
 async function validate() {
@@ -44,30 +68,32 @@ export function startAccount() {
 export async function signIn(email: string, password: string) {
   useAccount.setState({ status: 'signing-in', error: null });
   const { error } = await requireCloud().auth.signInWithPassword({ email: email.trim(), password });
-  if (error) { useAccount.setState({ status: 'signed-out' }); throw new Error('Unable to sign in. Check your credentials and email verification.'); }
+  if (error) { useAccount.setState({ status: 'signed-out' }); throw explain(error, 'Unable to sign in.'); }
   await validate();
 }
 export async function signUp(email: string, password: string, displayName: string) {
   const issue = passwordError(password);
   if (issue) throw new Error(issue);
   const { error } = await requireCloud().auth.signUp({ email: email.trim(), password, options: { data: { display_name: displayName.trim().slice(0, 100) } } });
-  if (error) throw new Error('Registration could not be completed. Check your details or try account recovery.');
+  if (error) throw explain(error, 'Registration could not be completed.');
 }
 export async function sendCode(email: string, recovery: boolean) {
   const auth = requireCloud().auth;
   // Always present the same result for unknown and existing addresses.
-  if (recovery) await auth.resetPasswordForEmail(email.trim());
-  else await auth.resend({ type: 'signup', email: email.trim() });
+  const { error } = recovery
+    ? await auth.resetPasswordForEmail(email.trim())
+    : await auth.resend({ type: 'signup', email: email.trim() });
+  if (error) throw explain(error, 'The code could not be sent.');
 }
 export async function verifyCode(email: string, token: string, recovery: boolean) {
   const { error } = await requireCloud().auth.verifyOtp({ email: email.trim(), token: token.trim(), type: recovery ? 'recovery' : 'signup' });
-  if (error) throw new Error('This code could not be verified. Request a new code and try again.');
+  if (error) throw explain(error, 'This code could not be verified.');
 }
 export async function changePassword(password: string) {
   const issue = passwordError(password);
   if (issue) throw new Error(issue);
   const { error } = await requireCloud().auth.updateUser({ password });
-  if (error) throw new Error('Password update failed. Verify a fresh recovery code and try again.');
+  if (error) throw explain(error, 'Password update failed.');
   await validate();
 }
 export async function signOut(others = false) {
@@ -118,10 +144,12 @@ export async function signInWithProvider(provider: Provider) {
 }
 export async function sendSignInCode(email: string) {
   // Same response for known and unknown addresses; never creates accounts here.
-  await requireCloud().auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: false } });
+  const { error } = await requireCloud().auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: false } });
+  // An unknown address is reported like success so accounts can't be probed.
+  if (error && error.code !== 'otp_disabled' && error.code !== 'user_not_found') throw explain(error, 'The sign-in code could not be sent.');
 }
 export async function verifySignInCode(email: string, token: string) {
   const { error } = await requireCloud().auth.verifyOtp({ email: email.trim(), token: token.trim(), type: 'email' });
-  if (error) throw new Error('This code could not be verified. Request a new code and try again.');
+  if (error) throw explain(error, 'This code could not be verified.');
   await validate();
 }
