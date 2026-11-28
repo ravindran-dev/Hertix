@@ -1,0 +1,1499 @@
+"""Main HertixTUI application controller, responsive grid layout, and event loop."""
+
+import curses
+import glob
+import os
+import pathlib
+import random
+import shutil
+import sys
+import threading
+import time
+import uuid
+
+from .artwork import ArtworkManager
+from .data import (
+    AUDIO_FORMATS,
+    AUDIO_QUALITIES,
+    REPEAT_ALL,
+    REPEAT_LABEL,
+    REPEAT_OFF,
+    REPEAT_ONE,
+    SLEEP_OPTS,
+    TAB_DOWNLOADS,
+    TAB_HOME,
+    TAB_LIBRARY,
+    TAB_NAMES,
+    TAB_QUEUE,
+    TAB_SETTINGS,
+    VIDEO_QUALITIES,
+    album_group_key,
+    album_group_title,
+    import_zip_archive,
+    load_library,
+    make_track,
+    merge_tracks,
+    save_library,
+    scan_path,
+)
+from .downloader import (
+    SEARCH_FILTERS,
+    DownloadManager,
+    analyze_url,
+    search_youtube,
+)
+from .header import draw_header
+from .now_playing import draw_now_playing
+from .player import MpvIPC
+from .player_bar import draw_player_bar
+from .sidebar import QUICK_ACCESS_ITEMS, draw_sidebar
+from .theme import CP_GRAY, CP_SEARCH, C, init_colors, safe_addstr
+from .views import (
+    SETTINGS_ROWS,
+    choice_spec,
+    draw_downloads_view,
+    draw_library_view,
+    draw_overlay,
+    draw_queue_view,
+    draw_settings_view,
+)
+from .visualizer import draw_visualizer
+
+os.environ.setdefault("ESCDELAY", "25")
+
+
+class HertixTUI:
+    """Responsive terminal UI for Hertix backed by MpvIPC + yt-dlp DownloadManager."""
+
+    def __init__(self, stdscr, initial_paths=None):
+        self.scr = stdscr
+        self.lib = load_library()
+        self.mpv = MpvIPC()
+        self.dl  = DownloadManager(lambda: self.settings)
+        self.artwork = ArtworkManager()
+        self._kitty_target = None
+
+        self.tab          = TAB_HOME
+        self.lib_category = "Overview"
+        self.lib_group    = None
+        self.lib_playlist = None
+        self.sort         = "Recently Added"
+        self.cursor       = 0
+        self.q_cursor     = 0
+        self.dl_cursor    = 0
+        self.search       = ""
+        self.search_mode  = False
+        self.multi_sel    = set()
+        self.overlay      = None
+        self.ov_cursor    = 0
+        self.status_msg   = ""
+        self.status_exp   = 0.0
+        self._quit        = False
+
+        # YouTube search & download options state
+        self.yt_query     = ""
+        self.yt_filter    = "songs"
+        self.yt_results   = []
+        self.yt_loading   = False
+        self.yt_error     = ""
+        self.dl_draft     = None
+
+        self._heard_ms    = 0.0
+        self._counted_id  = ""
+        self._last_tick   = time.time()
+        self._last_save   = time.time()
+        self._initial_paths = initial_paths or []
+
+    # ── library properties ────────────────────────────────────────────────
+
+    @property
+    def tracks(self):    return self.lib["tracks"]
+    @property
+    def playlists(self): return self.lib["playlists"]
+    @property
+    def favorites(self): return set(self.lib["favorites"])
+    @property
+    def history(self):   return self.lib["history"]
+    @property
+    def queue(self):     return self.lib["queue"]
+    @property
+    def qi(self):        return self.lib["queueIndex"]
+    @property
+    def settings(self):  return self.lib["settings"]
+
+    def track_by_id(self, tid):
+        for t in self.tracks:
+            if t["id"] == tid:
+                return t
+        return None
+
+    def current_track(self):
+        q = self.queue
+        i = self.qi
+        return self.track_by_id(q[i]) if 0 <= i < len(q) else None
+
+    # ── filtering & grouping ──────────────────────────────────────────────
+
+    def _visible_tracks(self) -> list:
+        hidden = set(self.lib["hidden"])
+        base   = [t for t in self.tracks if t["id"] not in hidden]
+
+        cat = self.lib_category
+        if self.lib_playlist:
+            pl = next((p for p in self.playlists if p["id"] == self.lib_playlist), None)
+            by_id = {t["id"]: t for t in base}
+            base = [by_id[tid] for tid in (pl["tracks"] if pl else []) if tid in by_id]
+        else:
+            if cat == "Favorites":
+                base = [t for t in base if t["id"] in self.favorites]
+            elif cat == "Recently Played":
+                base = [t for t in base if t["id"] in self.history]
+            if self.lib_group:
+                if cat == "Albums":
+                    base = [t for t in base if album_group_key(t) == self.lib_group]
+                elif cat == "Artists":
+                    base = [t for t in base if t["artist"] == self.lib_group]
+                elif cat == "Folders":
+                    base = [t for t in base if t["folder"] == self.lib_group]
+
+        if self.search:
+            q = self.search.lower()
+            base = [
+                t for t in base
+                if q in t["title"].lower()
+                or q in t["artist"].lower()
+                or q in t["album"].lower()
+                or q in t["filename"].lower()
+            ]
+
+        h = self.history
+        if self.lib_playlist and self.sort == "Recently Added":
+            return base
+        if cat == "Recently Played" and self.sort == "Recently Added":
+            base.sort(key=lambda t: h.get(t["id"], {}).get("lastPlayed", 0), reverse=True)
+            return base
+
+        if self.sort == "Title A-Z":
+            base.sort(key=lambda t: t["title"].lower())
+        elif self.sort == "Artist":
+            base.sort(key=lambda t: (t["artist"].lower(), t["album"].lower(), t["title"].lower()))
+        elif self.sort == "Album":
+            base.sort(key=lambda t: (t["album"].lower(), t["title"].lower()))
+        elif self.sort == "Duration":
+            base.sort(key=lambda t: t.get("durationMs", 0))
+        elif self.sort == "Play Count":
+            base.sort(key=lambda t: h.get(t["id"], {}).get("count", 0), reverse=True)
+        else:
+            base.sort(key=lambda t: t.get("added", 0), reverse=True)
+
+        return base
+
+    def _group_items(self) -> list:
+        hidden = set(self.lib["hidden"])
+        base   = [t for t in self.tracks if t["id"] not in hidden]
+        cat    = self.lib_category
+        if cat == "Albums":
+            keys = {album_group_key(t) for t in base}
+            return sorted(keys, key=lambda k: album_group_title(k).lower())
+        elif cat == "Artists":
+            return sorted({t["artist"] for t in base}, key=str.lower)
+        elif cat == "Folders":
+            return sorted({t["folder"] for t in base}, key=str.lower)
+        return []
+
+    # ── playback controls ─────────────────────────────────────────────────
+
+    def _play_index(self, idx: int, seek_ms: int = 0, paused: bool = False):
+        q = self.queue
+        if not q or not (0 <= idx < len(q)):
+            return
+        self.lib["queueIndex"] = idx
+        self._heard_ms   = 0.0
+        self._counted_id = ""
+        track = self.track_by_id(q[idx])
+        if track:
+            if not pathlib.Path(track["path"]).exists():
+                track["available"] = False
+                self._status(f"File missing: {track['filename']}")
+                save_library(self.lib)
+                return
+            track["available"] = True
+            self.mpv.load(track["path"], start_secs=seek_ms / 1000.0, paused=paused)
+            self.mpv.set_speed(float(self.settings.get("speed", 1.0)))
+            self._apply_audio_effects()
+            if not paused:
+                self._status(f"Playing: {track['title']}")
+            save_library(self.lib)
+
+    def _play_tracks(self, track_list: list, start_index: int = 0):
+        avail = [t for t in track_list if t.get("available", True) and pathlib.Path(t["path"]).exists()]
+        if not avail:
+            self._status("No accessible audio files")
+            return
+        target_id = track_list[start_index]["id"] if 0 <= start_index < len(track_list) else avail[0]["id"]
+        idx = next((i for i, t in enumerate(avail) if t["id"] == target_id), 0)
+        self.lib["queue"] = [t["id"] for t in avail]
+        self._play_index(idx)
+
+    def _next(self, direction: int = 1):
+        q = self.queue
+        if not q:
+            return
+        idx  = self.qi
+        rep  = self.lib["repeat"]
+        shuf = self.lib["shuffle"]
+        if rep == REPEAT_ONE:
+            self._play_index(idx)
+            return
+        if shuf and direction > 0 and len(q) > 1:
+            choices = [i for i in range(len(q)) if i != idx]
+            self._play_index(random.choice(choices))
+            return
+        new = idx + direction
+        if rep == REPEAT_ALL:
+            new = new % len(q)
+        else:
+            new = max(0, min(new, len(q) - 1))
+        self._play_index(new)
+
+    def _previous(self):
+        if self.mpv.position > 3.0:
+            self.mpv.seek_absolute(0.0)
+        else:
+            self._next(-1)
+
+    def _handle_mpv_events(self):
+        while not self.mpv.events.empty():
+            kind, payload = self.mpv.events.get_nowait()
+            if kind == "error":
+                self._status(f"Playback error: {payload}")
+                continue
+            if kind == "eof" and payload == self.mpv._load_gen:
+                self._on_track_ended()
+
+    def _handle_download_events(self):
+        while not self.dl.events.empty():
+            kind, job, saved_files = self.dl.events.get_nowait()
+            if kind != "completed":
+                continue
+            if not job.get("audio", True):
+                self._status(f"Video saved: {job['media'].get('title', 'Done')}")
+                continue
+            if not self.settings.get("autoAdd", True):
+                self._status(f"Downloaded: {job['media'].get('title', 'Audio')}")
+                continue
+
+            new_tracks = []
+            for fp in saved_files:
+                if pathlib.Path(fp).is_file():
+                    tr = make_track(fp)
+                    tr["downloadId"] = job["id"]
+                    new_tracks.append(tr)
+            if not new_tracks:
+                continue
+
+            new_ids = [t["id"] for t in new_tracks]
+            self.lib["hidden"] = [h for h in self.lib["hidden"] if h not in set(new_ids)]
+            self.lib["tracks"] = merge_tracks(self.tracks, new_tracks)
+
+            if job["media"].get("playlist") and job.get("createPlaylist", True):
+                pl_id = f"dl-{job['id']}"
+                pl_name = job.get("playlistName") or job["media"].get("title") or "YouTube Playlist"
+                existing_pl = next((p for p in self.playlists if p["id"] == pl_id), None)
+                if existing_pl:
+                    existing_pl["tracks"] = new_ids
+                else:
+                    self.playlists.append({"id": pl_id, "name": pl_name, "tracks": new_ids})
+                self.lib["playlists"] = self.playlists
+
+            save_library(self.lib)
+            self._status(f"Added {len(new_tracks)} downloaded track(s) to Library")
+
+            if self.settings.get("autoPlayDownload", False):
+                self._play_tracks(new_tracks, 0)
+
+    def _on_track_ended(self):
+        q   = self.queue
+        idx = self.qi
+        rep = self.lib["repeat"]
+        sm  = self.lib.get("sleepMode", "Off")
+
+        if sm == "End of track":
+            self.lib["sleepMode"]     = "Off"
+            self.lib["sleepDeadline"] = 0.0
+            self.mpv.set_pause(True)
+            save_library(self.lib)
+            self._status("Sleep timer: stopped at end of track")
+            return
+
+        if not self.settings.get("autoNext", True):
+            self.mpv.set_pause(True)
+            return
+
+        if rep == REPEAT_ONE:
+            self._play_index(idx)
+            return
+
+        if sm == "End of playlist" and idx >= len(q) - 1:
+            self.lib["sleepMode"]     = "Off"
+            self.lib["sleepDeadline"] = 0.0
+            self.mpv.set_pause(True)
+            save_library(self.lib)
+            self._status("Sleep timer: stopped at end of playlist")
+            return
+
+        if self.lib["shuffle"] and len(q) > 1:
+            choices = [i for i in range(len(q)) if i != idx]
+            self._play_index(random.choice(choices))
+            return
+
+        if idx + 1 < len(q):
+            self._play_index(idx + 1)
+        elif rep == REPEAT_ALL and q:
+            self._play_index(0)
+
+    def _enqueue(self, ids: list, next_up: bool = False):
+        q = list(self.queue)
+        if not q:
+            self.lib["queue"] = list(ids)
+            self.lib["queueIndex"] = 0
+            self._play_index(0)
+            return
+        if next_up:
+            insert_at = min(len(q), self.qi + 1)
+            for i, tid in enumerate(ids):
+                q.insert(insert_at + i, tid)
+        else:
+            q.extend(ids)
+        self.lib["queue"] = q
+        save_library(self.lib)
+        self._status(f"{'Play next' if next_up else 'Added to queue'}: {len(ids)} track(s)")
+
+    def _shuffle_upcoming(self):
+        q = list(self.queue)
+        if len(q) <= self.qi + 2:
+            return
+        head = q[:self.qi + 1]
+        tail = q[self.qi + 1:]
+        random.shuffle(tail)
+        self.lib["queue"] = head + tail
+        save_library(self.lib)
+        self._status("Upcoming queue shuffled")
+
+    def _toggle_favorite(self, tid: str):
+        favs = list(self.favorites)
+        if tid in favs:
+            favs.remove(tid)
+            msg = "Removed from favorites"
+        else:
+            favs.append(tid)
+            msg = "Added to favorites"
+        self.lib["favorites"] = favs
+        save_library(self.lib)
+        self._status(msg)
+
+    def _remove_track(self, tid: str):
+        self.lib["tracks"]    = [t for t in self.tracks    if t["id"] != tid]
+        self.lib["queue"]     = [i for i in self.queue     if i != tid]
+        self.lib["favorites"] = [i for i in self.favorites if i != tid]
+        self.lib["playlists"] = [
+            {**p, "tracks": [x for x in p["tracks"] if x != tid]}
+            for p in self.playlists
+        ]
+        if tid not in self.lib["hidden"]:
+            self.lib["hidden"].append(tid)
+        if self.lib["queueIndex"] >= max(len(self.queue), 1):
+            self.lib["queueIndex"] = max(0, len(self.queue) - 1)
+        self.cursor = max(0, self.cursor - 1)
+        save_library(self.lib)
+        self._status("Removed from library (source file kept)")
+
+    def _add_path(self, path_str: str):
+        p = pathlib.Path(os.path.expanduser(path_str.strip()))
+        if not p.exists():
+            self._status(f"Not found: {p}")
+            return
+        existing = {t["path"] for t in self.tracks}
+        if p.is_file() and p.suffix.lower() == ".zip":
+            try:
+                self._status("Importing ZIP archive...")
+                self._draw()
+                new_tracks = import_zip_archive(p, existing)
+                if new_tracks:
+                    self.lib["tracks"] = merge_tracks(self.tracks, new_tracks)
+                    self.playlists.append({
+                        "id": str(uuid.uuid4()),
+                        "name": p.stem,
+                        "tracks": [t["id"] for t in new_tracks],
+                    })
+                    self.lib["playlists"] = self.playlists
+                    save_library(self.lib)
+                    self._status(f"Imported {len(new_tracks)} track(s) from ZIP")
+                else:
+                    self._status("No audio files in ZIP")
+            except Exception as e:
+                self._status(f"ZIP error: {e}")
+            return
+
+        self._status(f"Scanning {p.name or p}...")
+        self._draw()
+        new_tracks = scan_path(str(p), existing)
+        if new_tracks:
+            new_ids = {t["id"] for t in new_tracks}
+            self.lib["hidden"] = [h for h in self.lib["hidden"] if h not in new_ids]
+            self.lib["tracks"] = merge_tracks(self.tracks, new_tracks)
+            save_library(self.lib)
+            self._status(f"Added {len(new_tracks)} track(s)")
+        else:
+            self._status("No new audio files found")
+
+    def _rescan_folders(self):
+        folders = sorted({t["folder"] for t in self.tracks if t.get("folder")})
+        existing = {t["path"] for t in self.tracks}
+        added = 0
+        for f in folders:
+            if pathlib.Path(f).is_dir():
+                nt = scan_path(f, existing)
+                if nt:
+                    self.lib["tracks"] = merge_tracks(self.tracks, nt)
+                    existing.update(t["path"] for t in nt)
+                    added += len(nt)
+        for t in self.tracks:
+            t["available"] = pathlib.Path(t["path"]).exists()
+        save_library(self.lib)
+        self._status(f"Rescan done: +{added} track(s)")
+
+    def _apply_audio_effects(self):
+        self.mpv.set_audio_filters(
+            bool(self.settings.get("equalizer", False)),
+            str(self.settings.get("preset", "Flat")),
+            int(self.settings.get("bass", 0)),
+        )
+
+    def _record_play(self, tid: str):
+        h = self.lib["history"]
+        rec = h.get(tid, {"count": 0, "lastPlayed": 0})
+        rec["count"]     += 1
+        rec["lastPlayed"] = int(time.time())
+        h[tid]            = rec
+        self._counted_id  = tid
+        save_library(self.lib)
+
+    def _check_sleep(self):
+        dl = self.lib.get("sleepDeadline", 0.0)
+        if dl > 0 and time.time() >= dl:
+            self.mpv.set_pause(True)
+            self.lib["sleepMode"]     = "Off"
+            self.lib["sleepDeadline"] = 0.0
+            save_library(self.lib)
+            self._status("Sleep timer: playback paused")
+
+    def _status(self, msg: str, dur: float = 3.5):
+        self.status_msg = msg
+        self.status_exp = time.time() + dur
+
+    def _single_sel_ids(self) -> list:
+        if self.tab == TAB_LIBRARY:
+            tracks = self._visible_tracks()
+            if tracks and 0 <= self.cursor < len(tracks):
+                return [tracks[self.cursor]["id"]]
+        elif self.tab == TAB_QUEUE:
+            if self.queue and 0 <= self.q_cursor < len(self.queue):
+                return [self.queue[self.q_cursor]]
+        elif self.tab == TAB_HOME:
+            t = self.current_track()
+            if t:
+                return [t["id"]]
+        return []
+
+    # ── YouTube search & URL workflows ────────────────────────────────────
+
+    def _start_yt_search(self, query: str):
+        self.yt_query = query
+        self.yt_loading = True
+        self.yt_error = ""
+        self.yt_results = []
+        self.overlay = "yt_search"
+        self.ov_cursor = 0
+
+        kind = self.yt_filter
+
+        def _worker():
+            try:
+                res = search_youtube(query, kind)
+                self.yt_results = res
+            except Exception as e:
+                self.yt_error = str(e)
+            finally:
+                self.yt_loading = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _open_dl_options(self, media: dict):
+        audio = True
+        self.dl_draft = {
+            "media": media,
+            "audio": audio,
+            "audioFormat": str(self.settings.get("audioFormat", "mp3")),
+            "quality": str(self.settings.get("audioQuality", "320")),
+            "createPlaylist": bool(self.settings.get("autoPlaylist", True)),
+            "playlistName": media.get("title") or "YouTube Playlist",
+            "autoZip": bool(self.settings.get("autoZip", False)),
+        }
+        self.overlay = "dl_options"
+        self.ov_cursor = 0
+
+    def _analyze_and_open(self, url: str):
+        self._status("Analyzing YouTube link...")
+        self._draw()
+        try:
+            media = analyze_url(url)
+            self._open_dl_options(media)
+            self._status("")
+        except Exception as e:
+            self._status(f"Analyze failed: {str(e)[:60]}", dur=5.0)
+
+    # ── responsive layout rendering ───────────────────────────────────────
+
+    def _draw(self):
+        self.scr.erase()
+        h, w = self.scr.getmaxyx()
+        if h < 14 or w < 46:
+            safe_addstr(self.scr, 0, 0, "Terminal too small (need >= 46x14).")
+            self.scr.refresh()
+            self.artwork.sync_kitty(None)
+            return
+
+        now = time.time()
+        body_y = draw_header(self.scr, h, w, self.tab)
+
+        player_h = 7 if h >= 20 else 6
+        player_y = h - player_h
+        body_h   = max(4, player_y - body_y)
+
+        self._kitty_target = None
+        if self.tab == TAB_HOME:
+            self._kitty_target = self._draw_home_grid(body_y, body_h, w, now)
+        elif self.tab == TAB_DOWNLOADS:
+            draw_downloads_view(self.scr, body_y, 0, body_h, w, self)
+        elif self.tab == TAB_LIBRARY:
+            draw_library_view(self.scr, body_y, 0, body_h, w, self)
+        elif self.tab == TAB_QUEUE:
+            draw_queue_view(self.scr, body_y, 0, body_h, w, self)
+        elif self.tab == TAB_SETTINGS:
+            draw_settings_view(self.scr, body_y, 0, body_h, w, self)
+
+        draw_player_bar(self.scr, player_y, player_h, w, self)
+
+        if self.overlay:
+            self._kitty_target = None
+            draw_overlay(self.scr, h, w, self)
+
+        self.scr.refresh()
+        self.artwork.sync_kitty(self._kitty_target)
+
+    def _draw_home_grid(self, y: int, h: int, w: int, now: float):
+        if w < 68:
+            side_h = min(h, 11)
+            kitty_req = draw_sidebar(self.scr, y, 0, side_h, w, self)
+            rem_h = h - side_h
+            if rem_h >= 5:
+                draw_now_playing(self.scr, y + side_h, 0, rem_h, w, self, now)
+            return kitty_req
+
+        side_w  = max(30, min(48, int(w * 0.32)))
+        right_x = side_w + 1
+        right_w = max(20, w - right_x)
+
+        kitty_req = draw_sidebar(self.scr, y, 0, h, side_w, self)
+
+        vis_h = max(4, min(h - 5, int(h * 0.44)))
+        np_h  = max(5, h - vis_h)
+
+        draw_visualizer(self.scr, y, right_x, vis_h, right_w, self, now)
+        draw_now_playing(self.scr, y + vis_h, right_x, np_h, right_w, self, now)
+        return kitty_req
+
+    # ── input handling ────────────────────────────────────────────────────
+
+    def _prompt(self, prompt: str, initial: str = "", path_complete: bool = False):
+        self.artwork.sync_kitty(None)
+        buf = list(initial)
+        pos = len(buf)
+        hint = ""
+        curses.curs_set(1)
+        self.scr.nodelay(False)
+        try:
+            while True:
+                h, w = self.scr.getmaxyx()
+                y = max(0, h - 2)
+                prefix = f" {prompt}: "
+                text = "".join(buf)
+                avail_w = max(8, w - len(prefix) - 2)
+                start_idx = max(0, pos - avail_w + 1)
+                shown = text[start_idx:start_idx + avail_w]
+                if hint and y > 0:
+                    safe_addstr(self.scr, y - 1, 0, (" " + hint).ljust(w), C(CP_GRAY))
+                safe_addstr(self.scr, y, 0, (prefix + shown).ljust(w), C(CP_SEARCH) | curses.A_BOLD)
+                try:
+                    self.scr.move(y, min(w - 1, len(prefix) + (pos - start_idx)))
+                except curses.error:
+                    pass
+                self.scr.refresh()
+
+                try:
+                    ch = self.scr.get_wch()
+                except curses.error:
+                    continue
+
+                hint = ""
+                if ch in ("\n", "\r", curses.KEY_ENTER):
+                    return "".join(buf).strip()
+                elif ch == "\x1b" or ch == 27:
+                    return None
+                elif ch in ("\x7f", "\b", curses.KEY_BACKSPACE, 127, 8):
+                    if pos > 0:
+                        del buf[pos - 1]
+                        pos -= 1
+                elif ch == curses.KEY_DC:
+                    if pos < len(buf):
+                        del buf[pos]
+                elif ch == curses.KEY_LEFT:
+                    pos = max(0, pos - 1)
+                elif ch == curses.KEY_RIGHT:
+                    pos = min(len(buf), pos + 1)
+                elif ch in (curses.KEY_HOME, "\x01"):
+                    pos = 0
+                elif ch in (curses.KEY_END, "\x05"):
+                    pos = len(buf)
+                elif ch == "\x15":
+                    buf.clear()
+                    pos = 0
+                elif ch == "\t" and path_complete:
+                    raw = "".join(buf)
+                    expanded = os.path.expanduser(raw)
+                    matches = sorted(glob.glob(expanded + "*"))
+                    if len(matches) == 1:
+                        m = matches[0] + ("/" if os.path.isdir(matches[0]) else "")
+                        buf = list(m)
+                        pos = len(buf)
+                    elif len(matches) > 1:
+                        common = os.path.commonprefix(matches)
+                        if len(common) > len(expanded):
+                            buf = list(common)
+                            pos = len(buf)
+                        hint = "Matches: " + ", ".join(os.path.basename(m) for m in matches[:6])
+                elif isinstance(ch, str) and ch.isprintable():
+                    buf.insert(pos, ch)
+                    pos += 1
+        finally:
+            self.scr.nodelay(True)
+            curses.curs_set(0)
+
+    def _handle_key(self, key):
+        if self.search_mode:
+            self._key_search(key)
+        elif self.overlay:
+            self._key_overlay(key)
+        else:
+            self._key_normal(key)
+
+    def _key_search(self, key):
+        if key == 27:
+            self.search_mode = False
+        elif key in (10, 13, curses.KEY_ENTER):
+            self.search_mode = False
+            if self.tab == TAB_HOME and self.search:
+                self.tab = TAB_LIBRARY
+                self.lib_category = "Overview"
+                self.cursor = 0
+        elif key in (curses.KEY_BACKSPACE, 127, 8):
+            self.search = self.search[:-1]
+        elif 32 <= key <= 126:
+            self.search += chr(key)
+        self.cursor = 0
+
+    def _key_overlay(self, key):
+        UP    = key == curses.KEY_UP
+        DOWN  = key == curses.KEY_DOWN
+        LEFT  = key == curses.KEY_LEFT
+        RIGHT = key == curses.KEY_RIGHT
+        ESC   = key == 27
+        ENTER = key in (10, 13, curses.KEY_ENTER)
+        ov    = self.overlay
+
+        if ESC or key == ord("q"):
+            self.overlay = None
+            return
+
+        if ov == "yt_search":
+            results = self.yt_results
+            if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
+            if DOWN: self.ov_cursor = min(max(0, len(results) - 1), self.ov_cursor + 1)
+            if key == ord("f"):
+                idx = (SEARCH_FILTERS.index(self.yt_filter) + 1) % len(SEARCH_FILTERS)
+                self.yt_filter = SEARCH_FILTERS[idx]
+                if self.yt_query:
+                    self._start_yt_search(self.yt_query)
+            elif key == ord("s"):
+                q = self._prompt("YouTube search query", initial=self.yt_query)
+                if q:
+                    self._start_yt_search(q)
+            elif key == ord("d") and results and self.ov_cursor < len(results):
+                res = results[self.ov_cursor]
+                self.dl.enqueue(
+                    res,
+                    audio=True,
+                    quality=str(self.settings.get("audioQuality", "320")),
+                    audio_format=str(self.settings.get("audioFormat", "mp3")),
+                    create_playlist=bool(self.settings.get("autoPlaylist", True)),
+                    playlist_name=res["title"],
+                    auto_zip=bool(self.settings.get("autoZip", False)),
+                )
+                self._status(f"Queued audio download: {res['title'][:30]}")
+                self.overlay = None
+                self.tab = TAB_DOWNLOADS
+            elif ENTER and results and self.ov_cursor < len(results):
+                res = results[self.ov_cursor]
+                if res.get("playlist"):
+                    self._analyze_and_open(res["url"])
+                else:
+                    self._open_dl_options(res)
+            return
+
+        if ov == "dl_options" and self.dl_draft:
+            opt = self.dl_draft
+            media = opt["media"]
+            is_pl = bool(media.get("playlist"))
+            audio = bool(opt["audio"])
+
+            rows = ["format"]
+            if audio:
+                rows.extend(["audio_fmt", "quality"])
+            else:
+                rows.append("quality")
+            if is_pl and audio:
+                rows.append("create_pl")
+                if opt["createPlaylist"]:
+                    rows.append("pl_name")
+            if is_pl:
+                rows.append("auto_zip")
+            rows.append("start")
+
+            if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
+            if DOWN: self.ov_cursor = min(len(rows) - 1, self.ov_cursor + 1)
+            cur_row = rows[min(self.ov_cursor, len(rows) - 1)]
+
+            if ENTER or LEFT or RIGHT:
+                step = -1 if LEFT else 1
+                if cur_row == "format":
+                    opt["audio"] = not opt["audio"]
+                    opt["quality"] = str(self.settings.get("audioQuality" if opt["audio"] else "videoQuality", "320" if opt["audio"] else "720"))
+                elif cur_row == "audio_fmt":
+                    i = AUDIO_FORMATS.index(opt["audioFormat"]) if opt["audioFormat"] in AUDIO_FORMATS else 0
+                    opt["audioFormat"] = AUDIO_FORMATS[(i + step) % len(AUDIO_FORMATS)]
+                elif cur_row == "quality":
+                    choices = AUDIO_QUALITIES if opt["audio"] else VIDEO_QUALITIES
+                    i = choices.index(opt["quality"]) if opt["quality"] in choices else 0
+                    opt["quality"] = choices[(i + step) % len(choices)]
+                elif cur_row == "create_pl":
+                    opt["createPlaylist"] = not opt["createPlaylist"]
+                elif cur_row == "pl_name" and ENTER:
+                    name = self._prompt("Playlist name", initial=opt["playlistName"])
+                    if name:
+                        opt["playlistName"] = name
+                elif cur_row == "auto_zip":
+                    opt["autoZip"] = not opt["autoZip"]
+                elif cur_row == "start" and ENTER:
+                    self.dl.enqueue(
+                        media,
+                        audio=opt["audio"],
+                        quality=opt["quality"],
+                        audio_format=opt["audioFormat"],
+                        create_playlist=opt["createPlaylist"],
+                        playlist_name=opt["playlistName"],
+                        auto_zip=opt["autoZip"],
+                    )
+                    self._status(f"Started download: {media.get('title', '')[:30]}")
+                    self.overlay = None
+                    self.dl_draft = None
+                    self.tab = TAB_DOWNLOADS
+            return
+
+        if ov in ("speed", "skip_fwd", "skip_bwd", "sort", "eq_preset", "bass",
+                  "audio_fmt", "audio_qual", "video_qual", "dl_conc"):
+            _, choices, _ = choice_spec(self, ov)
+            if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
+            if DOWN: self.ov_cursor = min(len(choices) - 1, self.ov_cursor + 1)
+            if ENTER:
+                val = choices[self.ov_cursor]
+                if ov == "speed":
+                    self.settings["speed"] = float(val)
+                    self.mpv.set_speed(float(val))
+                elif ov == "skip_fwd":
+                    self.settings["skipForward"] = int(val)
+                elif ov == "skip_bwd":
+                    self.settings["skipBackward"] = int(val)
+                elif ov == "sort":
+                    self.sort = val
+                elif ov == "eq_preset":
+                    self.settings["preset"] = val
+                    self.settings["equalizer"] = val != "Flat"
+                    self._apply_audio_effects()
+                elif ov == "bass":
+                    self.settings["bass"] = int(val.rstrip("%")) * 10
+                    self._apply_audio_effects()
+                elif ov == "audio_fmt":
+                    self.settings["audioFormat"] = val
+                elif ov == "audio_qual":
+                    self.settings["audioQuality"] = val
+                elif ov == "video_qual":
+                    self.settings["videoQuality"] = val
+                elif ov == "dl_conc":
+                    self.settings["dlConcurrency"] = int(val)
+                self.lib["settings"] = self.settings
+                save_library(self.lib)
+                self.overlay = None
+
+        elif ov == "sleep":
+            sm   = self.lib.get("sleepMode", "Off")
+            opts = list(SLEEP_OPTS) + ([("Cancel timer", 0)] if sm != "Off" else [])
+            if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
+            if DOWN: self.ov_cursor = min(len(opts) - 1, self.ov_cursor + 1)
+            if ENTER:
+                label, val = opts[self.ov_cursor]
+                if label == "Cancel timer":
+                    self.lib["sleepMode"]     = "Off"
+                    self.lib["sleepDeadline"] = 0.0
+                    self._status("Sleep timer cancelled")
+                elif val == -1:
+                    self.lib["sleepMode"]     = "End of track"
+                    self.lib["sleepDeadline"] = 0.0
+                    self._status("Sleep at end of current track")
+                elif val == -2:
+                    self.lib["sleepMode"]     = "End of playlist"
+                    self.lib["sleepDeadline"] = 0.0
+                    self._status("Sleep at end of playlist")
+                else:
+                    self.lib["sleepMode"]     = label
+                    self.lib["sleepDeadline"] = time.time() + val
+                    self._status(f"Sleep timer set: {label}")
+                save_library(self.lib)
+                self.overlay = None
+
+        elif ov == "playlist_pick":
+            rows = ["+ New playlist"] + [p["name"] for p in self.playlists]
+            if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
+            if DOWN: self.ov_cursor = min(len(rows) - 1, self.ov_cursor + 1)
+            if ENTER:
+                ids = list(self.multi_sel) if self.multi_sel else self._single_sel_ids()
+                if self.ov_cursor == 0:
+                    name = self._prompt("New playlist name")
+                    if name:
+                        self.playlists.append({"id": str(uuid.uuid4()), "name": name, "tracks": ids})
+                        self.lib["playlists"] = self.playlists
+                        save_library(self.lib)
+                        self._status(f"Playlist '{name}' created")
+                else:
+                    pl = self.playlists[self.ov_cursor - 1]
+                    pl["tracks"] = pl["tracks"] + [i for i in ids if i not in pl["tracks"]]
+                    save_library(self.lib)
+                    self._status(f"Added {len(ids)} track(s) to '{pl['name']}'")
+                self.multi_sel.clear()
+                self.overlay = None
+
+        elif ov == "track_actions":
+            tracks = self._visible_tracks()
+            t = tracks[self.cursor] if tracks and self.cursor < len(tracks) else None
+            if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
+            if DOWN: self.ov_cursor = min(7, self.ov_cursor + 1)
+            if ENTER and t:
+                i = self.ov_cursor
+                if i == 0:   self._play_tracks(tracks, self.cursor)
+                elif i == 1: self._enqueue([t["id"]], next_up=True)
+                elif i == 2: self._enqueue([t["id"]])
+                elif i == 3: self._toggle_favorite(t["id"])
+                elif i == 4:
+                    self.overlay = "playlist_pick"; self.ov_cursor = 0; return
+                elif i == 5:
+                    self.overlay = "track_info"; return
+                elif i == 6:
+                    self._attach_lyrics(t)
+                elif i == 7:
+                    self._remove_track(t["id"])
+                self.overlay = None
+
+        elif ov == "queue_actions":
+            q  = list(self.queue)
+            qi = self.q_cursor
+            t  = self.track_by_id(q[qi]) if q and qi < len(q) else None
+            if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
+            if DOWN: self.ov_cursor = min(6, self.ov_cursor + 1)
+            if ENTER:
+                i = self.ov_cursor
+                if i == 0 and t:
+                    self._play_index(qi)
+                elif i == 1 and t:
+                    tid = q.pop(qi)
+                    ins = self.qi + 1 if qi >= self.qi else self.qi
+                    q.insert(min(len(q), ins), tid)
+                    self.lib["queue"] = q
+                    save_library(self.lib)
+                elif i == 2 and qi > 0:
+                    q[qi], q[qi - 1] = q[qi - 1], q[qi]
+                    if self.qi == qi:       self.lib["queueIndex"] = qi - 1
+                    elif self.qi == qi - 1: self.lib["queueIndex"] = qi
+                    self.lib["queue"] = q
+                    self.q_cursor = qi - 1
+                    save_library(self.lib)
+                elif i == 3 and qi < len(q) - 1:
+                    q[qi], q[qi + 1] = q[qi + 1], q[qi]
+                    if self.qi == qi:       self.lib["queueIndex"] = qi + 1
+                    elif self.qi == qi + 1: self.lib["queueIndex"] = qi
+                    self.lib["queue"] = q
+                    self.q_cursor = qi + 1
+                    save_library(self.lib)
+                elif i == 4 and t:
+                    self._toggle_favorite(t["id"])
+                elif i == 5:
+                    self.overlay = "track_info"; return
+                elif i == 6 and qi < len(q):
+                    q.pop(qi)
+                    self.lib["queue"] = q
+                    if self.qi > qi:
+                        self.lib["queueIndex"] -= 1
+                    self.q_cursor = max(0, qi - 1)
+                    save_library(self.lib)
+                self.overlay = None
+
+        elif ov in ("help", "lyrics", "track_info"):
+            if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
+            if DOWN: self.ov_cursor += 1
+            if ov == "lyrics" and key == ord("L"):
+                t = self.current_track()
+                if t:
+                    self._attach_lyrics(t)
+            if key in (ord("?"), ord("l"), ord("i")):
+                self.overlay = None
+
+    def _attach_lyrics(self, track: dict):
+        p = self._prompt("Path to .lrc or .txt lyrics file", path_complete=True)
+        if not p:
+            return
+        fp = pathlib.Path(os.path.expanduser(p))
+        if not fp.is_file():
+            self._status(f"Lyrics file not found: {fp}")
+            return
+        try:
+            track["lyrics"] = fp.read_text(encoding="utf-8", errors="ignore").strip()
+            save_library(self.lib)
+            self._status("Lyrics attached")
+        except Exception as e:
+            self._status(f"Could not read lyrics: {e}")
+
+    def _key_normal(self, key):
+        if key == ord("q"):
+            self._quit = True
+            return
+
+        if key == ord("?"):
+            self.overlay = "help"
+            self.ov_cursor = 0
+            return
+
+        # Global YouTube Search (y) & URL Download (u)
+        if key == ord("y"):
+            q = self._prompt("Search YouTube Music")
+            if q:
+                self._start_yt_search(q)
+            return
+        if key == ord("u"):
+            url = self._prompt("Paste YouTube video or playlist URL")
+            if url:
+                self._analyze_and_open(url)
+            return
+
+        if key == 9:
+            self.tab = (self.tab + 1) % len(TAB_NAMES)
+            self.cursor = 0
+            return
+        if key == curses.KEY_BTAB:
+            self.tab = (self.tab - 1) % len(TAB_NAMES)
+            self.cursor = 0
+            return
+        if ord("1") <= key <= ord("5"):
+            self.tab = key - ord("1")
+            self.cursor = 0
+            return
+
+        if key == curses.KEY_UP:
+            if self.tab == TAB_QUEUE:
+                self.q_cursor = max(0, self.q_cursor - 1)
+            elif self.tab == TAB_DOWNLOADS:
+                self.dl_cursor = max(0, self.dl_cursor - 1)
+            else:
+                self.cursor = max(0, self.cursor - 1)
+            return
+        if key == curses.KEY_DOWN:
+            if self.tab == TAB_QUEUE:
+                self.q_cursor = min(max(0, len(self.queue) - 1), self.q_cursor + 1)
+            elif self.tab == TAB_DOWNLOADS:
+                self.dl_cursor += 1
+            else:
+                self.cursor += 1
+            return
+
+        # Downloads tab controls
+        if self.tab == TAB_DOWNLOADS:
+            jobs = self.dl.items()
+            cur_job = jobs[self.dl_cursor] if jobs and 0 <= self.dl_cursor < len(jobs) else None
+            if key == ord(" ") and cur_job:
+                if cur_job["state"] in ("Queued", "Downloading", "Processing", "Zipping"):
+                    self.dl.pause(cur_job["id"])
+                else:
+                    self.dl.resume(cur_job["id"])
+                return
+            if key == ord("r") and cur_job:
+                self.dl.resume(cur_job["id"])
+                return
+            if key == ord("c") and cur_job:
+                self.dl.cancel(cur_job["id"])
+                return
+            if key == ord("x"):
+                self.dl.clear_finished()
+                self.dl_cursor = 0
+                self._status("Cleared finished downloads")
+                return
+            if key == ord("d") and cur_job:
+                if not self.dl.remove(cur_job["id"]):
+                    self._status("Cancel or pause active download first")
+                else:
+                    self.dl_cursor = max(0, self.dl_cursor - 1)
+                return
+
+        if key in (curses.KEY_BACKSPACE, 127, 8, curses.KEY_LEFT):
+            if self.tab == TAB_LIBRARY:
+                if self.search:
+                    self.search = ""; self.cursor = 0
+                elif self.lib_playlist:
+                    self.lib_playlist = None; self.cursor = 0
+                elif self.lib_group:
+                    self.lib_group = None; self.cursor = 0
+                elif self.lib_category != "Overview":
+                    self.lib_category = "Overview"; self.cursor = 0
+            return
+
+        if key == curses.KEY_RIGHT and self.tab == TAB_LIBRARY:
+            self._enter_library()
+            return
+
+        if key == ord("/"):
+            self.search_mode = True
+            self.search = ""
+            self.cursor = 0
+            return
+
+        if key == 27:
+            if self.multi_sel:
+                self.multi_sel.clear()
+            elif self.search:
+                self.search = ""; self.cursor = 0
+            return
+
+        if key in (10, 13, curses.KEY_ENTER):
+            self._key_enter()
+            return
+
+        if key == ord("o"):
+            if self.tab == TAB_LIBRARY:
+                tracks = self._visible_tracks()
+                if tracks and 0 <= self.cursor < len(tracks):
+                    self.overlay = "track_actions"; self.ov_cursor = 0
+            elif self.tab == TAB_QUEUE and self.queue:
+                self.overlay = "queue_actions"; self.ov_cursor = 0
+            return
+
+        if key == ord(" "):
+            if self.current_track():
+                self.mpv.toggle_pause()
+            else:
+                tracks = self._visible_tracks() if self.tab == TAB_LIBRARY else self.tracks
+                if tracks:
+                    self._play_tracks(tracks, 0)
+            return
+
+        if key == ord("n"): self._next(1);    return
+        if key == ord("p"): self._previous(); return
+        if key == ord(">"): self.mpv.seek_relative( float(self.settings.get("skipForward", 10)));  return
+        if key == ord("<"): self.mpv.seek_relative(-float(self.settings.get("skipBackward", 10))); return
+
+        if key == ord("s"):
+            self.lib["shuffle"] = not self.lib["shuffle"]
+            self._status("Shuffle " + ("on" if self.lib["shuffle"] else "off"))
+            save_library(self.lib)
+            return
+        if key == ord("r"):
+            m = [REPEAT_OFF, REPEAT_ONE, REPEAT_ALL]
+            self.lib["repeat"] = m[(m.index(self.lib["repeat"]) + 1) % 3]
+            self._status(f"Repeat: {REPEAT_LABEL[self.lib['repeat']]}")
+            save_library(self.lib)
+            return
+
+        if key in (ord("+"), ord("=")):
+            self.mpv.set_volume(self.mpv.volume + 5); return
+        if key == ord("-"):
+            self.mpv.set_volume(self.mpv.volume - 5); return
+
+        if key == ord("f"):
+            ids = list(self.multi_sel) if self.multi_sel else self._single_sel_ids()
+            for tid in ids:
+                self._toggle_favorite(tid)
+            self.multi_sel.clear()
+            return
+
+        if key == ord("x") and self.tab == TAB_LIBRARY:
+            ids = self._single_sel_ids()
+            for tid in ids:
+                if tid in self.multi_sel: self.multi_sel.discard(tid)
+                else:                     self.multi_sel.add(tid)
+            return
+        if key == ord("A") and self.tab == TAB_LIBRARY:
+            if self.multi_sel:
+                self.multi_sel.clear()
+            else:
+                self.multi_sel = {t["id"] for t in self._visible_tracks()}
+            return
+
+        if key == ord("e"):
+            ids = list(self.multi_sel) if self.multi_sel else self._single_sel_ids()
+            if ids:
+                self._enqueue(ids)
+            self.multi_sel.clear()
+            return
+        if key == ord("N"):
+            ids = list(self.multi_sel) if self.multi_sel else self._single_sel_ids()
+            if ids:
+                self._enqueue(ids, next_up=True)
+            self.multi_sel.clear()
+            return
+
+        if key == ord("a"):
+            default_dir = "~/Music" if (pathlib.Path.home() / "Music").exists() else "~/"
+            path = self._prompt("Add file, folder, or .zip (Tab completes)", initial=default_dir, path_complete=True)
+            if path:
+                self._add_path(path)
+            return
+
+        if key == ord("d") and self.tab == TAB_LIBRARY:
+            if self.lib_playlist:
+                pl = next((p for p in self.playlists if p["id"] == self.lib_playlist), None)
+                ids = set(self.multi_sel) if self.multi_sel else set(self._single_sel_ids())
+                if pl and ids:
+                    pl["tracks"] = [tid for tid in pl["tracks"] if tid not in ids]
+                    save_library(self.lib)
+                    self._status("Removed from playlist")
+                    self.multi_sel.clear()
+                return
+            ids = list(self.multi_sel) if self.multi_sel else self._single_sel_ids()
+            for tid in ids:
+                self._remove_track(tid)
+            self.multi_sel.clear()
+            return
+
+        if self.tab == TAB_LIBRARY and self.lib_category == "Playlists" and not self.lib_playlist:
+            if key == ord("R") and 1 <= self.cursor <= len(self.playlists):
+                pl = self.playlists[self.cursor - 1]
+                new_name = self._prompt("Rename playlist", initial=pl["name"])
+                if new_name:
+                    pl["name"] = new_name
+                    save_library(self.lib)
+                    self._status(f"Renamed playlist to '{new_name}'")
+                return
+            if key == ord("D") and 1 <= self.cursor <= len(self.playlists):
+                pl = self.playlists.pop(self.cursor - 1)
+                self.cursor = max(0, self.cursor - 1)
+                save_library(self.lib)
+                self._status(f"Deleted playlist '{pl['name']}'")
+                return
+
+        if key == ord("U") and self.tab == TAB_QUEUE:
+            q = list(self.queue); qi = self.q_cursor
+            if qi > 0:
+                q[qi], q[qi - 1] = q[qi - 1], q[qi]
+                if self.qi == qi:       self.lib["queueIndex"] = qi - 1
+                elif self.qi == qi - 1: self.lib["queueIndex"] = qi
+                self.lib["queue"] = q
+                self.q_cursor = qi - 1
+                save_library(self.lib)
+            return
+        if key == ord("D") and self.tab == TAB_QUEUE:
+            q = list(self.queue); qi = self.q_cursor
+            if qi < len(q) - 1:
+                q[qi], q[qi + 1] = q[qi + 1], q[qi]
+                if self.qi == qi:       self.lib["queueIndex"] = qi + 1
+                elif self.qi == qi + 1: self.lib["queueIndex"] = qi
+                self.lib["queue"] = q
+                self.q_cursor = qi + 1
+                save_library(self.lib)
+            return
+        if key == ord("c") and self.tab == TAB_QUEUE:
+            self.lib["queue"] = []; self.lib["queueIndex"] = 0
+            self.mpv.set_pause(True)
+            save_library(self.lib)
+            self._status("Queue cleared")
+            return
+        if key == ord("S") and self.tab == TAB_QUEUE:
+            self._shuffle_upcoming()
+            return
+
+        if key == ord("T"): self.overlay = "sleep";      self.ov_cursor = 0; return
+        if key == ord("l"): self.overlay = "lyrics";     self.ov_cursor = 0; return
+        if key == ord("L"):
+            t = self.current_track()
+            if t:
+                self._attach_lyrics(t)
+            return
+        if key == ord("i"): self.overlay = "track_info"; self.ov_cursor = 0; return
+        if key == ord("S"): self.overlay = "sort";       self.ov_cursor = 0; return
+        if key == ord("P"): self.overlay = "playlist_pick"; self.ov_cursor = 0; return
+
+    def _key_enter(self):
+        if self.tab == TAB_HOME:
+            if 0 <= self.cursor < len(QUICK_ACCESS_ITEMS):
+                _, cat_name = QUICK_ACCESS_ITEMS[self.cursor]
+                self.lib_category = cat_name
+                self.lib_group    = None
+                self.lib_playlist = None
+                self.cursor       = 0
+                self.tab          = TAB_LIBRARY
+        elif self.tab == TAB_DOWNLOADS:
+            jobs = self.dl.items()
+            if jobs and 0 <= self.dl_cursor < len(jobs):
+                job = jobs[self.dl_cursor]
+                if job["state"] == "Completed" and job.get("audio", True):
+                    dl_tracks = [t for t in self.tracks if t.get("downloadId") == job["id"]]
+                    if not dl_tracks:
+                        for fp in job.get("files", []):
+                            if pathlib.Path(fp).is_file():
+                                tr = make_track(fp)
+                                tr["downloadId"] = job["id"]
+                                dl_tracks.append(tr)
+                        if dl_tracks:
+                            self.lib["tracks"] = merge_tracks(self.tracks, dl_tracks)
+                            save_library(self.lib)
+                    if dl_tracks:
+                        self._play_tracks(dl_tracks, 0)
+                    else:
+                        self._status("Downloaded audio files not found on disk")
+                elif job["state"] in ("Paused", "Failed", "Cancelled"):
+                    self.dl.resume(job["id"])
+        elif self.tab == TAB_LIBRARY:
+            self._enter_library()
+        elif self.tab == TAB_QUEUE:
+            if self.queue and 0 <= self.q_cursor < len(self.queue):
+                self._play_index(self.q_cursor)
+        elif self.tab == TAB_SETTINGS:
+            self._enter_settings()
+
+    def _enter_library(self):
+        cat = self.lib_category
+        if self.search and cat == "Overview":
+            tracks = self._visible_tracks()
+            if tracks and self.cursor < len(tracks):
+                self._play_tracks(tracks, self.cursor)
+            return
+
+        if cat == "Overview":
+            sections = ["All Songs", "Albums", "Artists", "Folders", "Favorites", "Recently Played", "Playlists"]
+            if self.cursor < len(sections):
+                self.lib_category = sections[self.cursor]
+                self.lib_group    = None
+                self.lib_playlist = None
+                self.cursor       = 0
+        elif cat in ("Albums", "Artists", "Folders") and not self.lib_group:
+            groups = self._group_items()
+            if self.cursor < len(groups):
+                self.lib_group = groups[self.cursor]
+                self.cursor    = 0
+        elif cat == "Playlists" and not self.lib_playlist:
+            if self.cursor == 0:
+                name = self._prompt("New playlist name")
+                if name:
+                    self.playlists.append({"id": str(uuid.uuid4()), "name": name, "tracks": []})
+                    self.lib["playlists"] = self.playlists
+                    save_library(self.lib)
+                    self._status(f"Playlist '{name}' created")
+            elif self.cursor <= len(self.playlists):
+                pl = self.playlists[self.cursor - 1]
+                self.lib_playlist = pl["id"]
+                self.cursor       = 0
+        else:
+            tracks = self._visible_tracks()
+            if tracks and self.cursor < len(tracks):
+                if self.multi_sel:
+                    tid = tracks[self.cursor]["id"]
+                    if tid in self.multi_sel: self.multi_sel.discard(tid)
+                    else:                     self.multi_sel.add(tid)
+                else:
+                    self._play_tracks(tracks, self.cursor)
+
+    def _enter_settings(self):
+        rows     = SETTINGS_ROWS
+        sel_rows = [i for i, r in enumerate(rows) if r[2] not in ("section", "sep", "info")]
+        if not sel_rows or self.cursor >= len(sel_rows):
+            return
+        _, key, kind = rows[sel_rows[self.cursor]]
+
+        if kind == "bool":
+            self.settings[key] = not self.settings.get(key, False)
+            self.lib["settings"] = self.settings
+            if key == "equalizer":
+                self._apply_audio_effects()
+            save_library(self.lib)
+            self._status(f"{key}: {'On' if self.settings[key] else 'Off'}")
+        elif kind == "text":
+            val = self._prompt("Download directory", initial=str(self.settings.get(key, "")), path_complete=True)
+            if val:
+                self.settings[key] = str(pathlib.Path(os.path.expanduser(val)))
+                self.lib["settings"] = self.settings
+                save_library(self.lib)
+                self._status("Download directory updated")
+        elif kind == "choice":
+            ov_map = {
+                "speed":         "speed",
+                "skipForward":   "skip_fwd",
+                "skipBackward":  "skip_bwd",
+                "preset":        "eq_preset",
+                "bass":          "bass",
+                "audioFormat":   "audio_fmt",
+                "audioQuality":  "audio_qual",
+                "videoQuality":  "video_qual",
+                "dlConcurrency": "dl_conc",
+            }
+            self.overlay = ov_map[key]
+            _, choices, cur_val = choice_spec(self, self.overlay)
+            self.ov_cursor = next((i for i, v in enumerate(choices) if v == cur_val), 0)
+        elif kind == "action":
+            if key == "__add__":
+                default_dir = "~/Music" if (pathlib.Path.home() / "Music").exists() else "~/"
+                path = self._prompt("Add file, folder, or .zip", initial=default_dir, path_complete=True)
+                if path:
+                    self._add_path(path)
+            elif key == "__rescan__":
+                self._rescan_folders()
+            elif key == "__prune__":
+                before = len(self.tracks)
+                avail_ids = {t["id"] for t in self.tracks if pathlib.Path(t["path"]).exists()}
+                self.lib["tracks"] = [t for t in self.tracks if t["id"] in avail_ids]
+                self.lib["queue"]  = [i for i in self.queue if i in avail_ids]
+                save_library(self.lib)
+                self._status(f"Removed {before - len(self.lib['tracks'])} unavailable entries")
+            elif key == "__clear_hist__":
+                self.lib["history"] = {}
+                save_library(self.lib)
+                self._status("Play history cleared")
+            elif key == "__help__":
+                self.overlay = "help"; self.ov_cursor = 0
+
+    # ── main loop ─────────────────────────────────────────────────────────
+
+    def _tick(self):
+        now = time.time()
+        dt  = now - self._last_tick
+        self._last_tick = now
+
+        self._handle_mpv_events()
+        self._handle_download_events()
+
+        if not self.mpv.paused and not self.mpv.idle:
+            self._heard_ms += dt * 1000
+            t = self.current_track()
+            if t and self._heard_ms >= 5000 and self._counted_id != t["id"]:
+                self._record_play(t["id"])
+
+        self._check_sleep()
+
+        if self.settings.get("rememberPosition", True):
+            self.lib["position"] = int(self.mpv.position * 1000)
+
+        if now - self._last_save >= 5.0:
+            self._last_save = now
+            if not self.mpv.paused and not self.mpv.idle:
+                save_library(self.lib)
+
+    def run(self):
+        self.scr.nodelay(True)
+        self.scr.keypad(True)
+        curses.curs_set(0)
+        curses.noecho()
+
+        self.mpv.start(
+            volume=self.lib.get("volume", 80),
+            speed=float(self.settings.get("speed", 1.0)),
+        )
+        self._apply_audio_effects()
+
+        for p in self._initial_paths:
+            self._add_path(p)
+
+        if self.settings.get("restoreTrack", True) and self.queue:
+            qi  = self.lib.get("queueIndex", 0)
+            pos = self.lib.get("position", 0) if self.settings.get("rememberPosition", True) else 0
+            track = self.track_by_id(self.queue[qi]) if 0 <= qi < len(self.queue) else None
+            if track and pathlib.Path(track["path"]).exists():
+                self._play_index(qi, seek_ms=pos, paused=True)
+                self._status(f"Restored (paused): {track['title']}")
+
+        last_draw = 0.0
+        last_tick = 0.0
+
+        while not self._quit:
+            while True:
+                try:
+                    key = self.scr.getch()
+                except curses.error:
+                    key = -1
+                if key == -1:
+                    break
+                self._handle_key(key)
+                if self._quit:
+                    break
+
+            now = time.time()
+            if now - last_tick >= 0.25:
+                self._tick()
+                last_tick = now
+
+            if now - last_draw >= 0.05:
+                self._draw()
+                last_draw = now
+
+            time.sleep(0.02)
+
+        if self.settings.get("rememberPosition", True):
+            self.lib["position"] = int(self.mpv.position * 1000)
+        self.lib["volume"] = self.mpv.volume
+        save_library(self.lib)
+        self.artwork.sync_kitty(None)
+        self.dl.stop()
+        self.mpv.stop()
+
+
+def main():
+    if not shutil.which("mpv"):
+        print("Error: mpv is required but not found in PATH.", file=sys.stderr)
+        sys.exit(1)
+
+    initial_paths = sys.argv[1:]
+
+    def _run(stdscr):
+        init_colors()
+        app = HertixTUI(stdscr, initial_paths=initial_paths)
+        app.run()
+
+    try:
+        curses.wrapper(_run)
+    except KeyboardInterrupt:
+        pass
+
+    print("\n♫  Hertix TUI closed.\n")

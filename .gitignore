@@ -16,6 +16,11 @@ android/.gradle/
 android/.kotlin/
 android/**/build/
 android/local.properties
+__pycache__/
+*.pyc
+hertix-tui-library.json
+hertix-tui-downloads.json
+*.json.tmp
 
 # Local credentials, cookies and release signing material
 .env
