@@ -71,15 +71,15 @@ cd Hertix
 
 Requirements: `python3`, `mpv`, `yt-dlp`, `ffmpeg` (optional: `chafa` or Kitty/Sixel terminal for cover art).
 
-- **Direct archive download:** [Download Hertix (`main.tar.gz`)](https://github.com/ravindran-dev/Hertix/archive/refs/heads/main.tar.gz) · [Download ZIP (`main.zip`)](https://github.com/ravindran-dev/Hertix/archive/refs/heads/main.zip)
-- **One-command download & run (fetches only `hertix-tui.py` and `hertix_tui/` without cloning):**
+- **One-line install (no clone needed — installs `hertix` for Bash & Zsh):**
 
 ```sh
-mkdir -p ~/.local/share/hertix-tui && \
-curl -fsSL https://github.com/ravindran-dev/Hertix/archive/refs/heads/main.tar.gz | \
-  tar -xz --strip-components=1 -C ~/.local/share/hertix-tui Hertix-main/hertix-tui.py Hertix-main/hertix_tui && \
-python3 ~/.local/share/hertix-tui/hertix-tui.py
+curl -fsSL https://ravindran-dev.github.io/hertix/install.sh | bash
 ```
+
+Then run `hertix` in your terminal to sign in and open your songs (`hertix login` / `hertix logout` also supported).
+
+- **Direct archive download:** [Download Hertix (`main.tar.gz`)](https://github.com/ravindran-dev/Hertix/archive/refs/heads/main.tar.gz) · [Download ZIP (`main.zip`)](https://github.com/ravindran-dev/Hertix/archive/refs/heads/main.zip)
 
 ### Android
 

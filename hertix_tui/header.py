@@ -30,7 +30,7 @@ HERTIX_BANNER_COMPACT = [
 ]
 
 
-def draw_header(scr, h: int, w: int, active_tab: int) -> int:
+def draw_header(scr, h: int, w: int, active_tab: int, account_label: str = "") -> int:
     """
     Render the top header zone and return the starting y coordinate
     for the main content area below it.
@@ -83,6 +83,9 @@ def draw_header(scr, h: int, w: int, active_tab: int) -> int:
     # 4. Subtitle below tabs
     if h >= 18:
         safe_addstr(scr, y, 1, "Welcome to Hertix", C(CP_PINK))
+        if account_label and w > len("Welcome to Hertix") + len(account_label) + 4:
+            rx = max(len("Welcome to Hertix") + 3, w - len(account_label) - 2)
+            safe_addstr(scr, y, rx, account_label, C(CP_GRAY))
         y += 1
 
     return y

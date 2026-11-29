@@ -72,6 +72,8 @@ class HertixTUI:
         self.dl  = DownloadManager(lambda: self.settings)
         self.artwork = ArtworkManager()
         self._kitty_target = None
+        from . import cloud
+        self.account = cloud.account_summary()
 
         self.tab          = TAB_HOME
         self.lib_category = "Overview"
@@ -565,7 +567,13 @@ class HertixTUI:
             return
 
         now = time.time()
-        body_y = draw_header(self.scr, h, w, self.tab)
+        acct = getattr(self, "account", None) or {}
+        acct_label = (
+            f"{acct.get('email', '')} ({acct.get('provider', '')})"
+            if acct.get("signed_in")
+            else "Offline"
+        )
+        body_y = draw_header(self.scr, h, w, self.tab, account_label=acct_label)
 
         player_h = 7 if h >= 20 else 6
         player_y = h - player_h
@@ -1081,10 +1089,20 @@ class HertixTUI:
                     self.lib_group = None; self.cursor = 0
                 elif self.lib_category != "Overview":
                     self.lib_category = "Overview"; self.cursor = 0
+                return
+            if key == curses.KEY_LEFT and self.current_track():
+                sec = float(self.settings.get("skipBackward", 10))
+                self.mpv.seek_relative(-sec)
+                self._status(f"Rewind -{int(sec)}s")
             return
 
-        if key == curses.KEY_RIGHT and self.tab == TAB_LIBRARY:
-            self._enter_library()
+        if key == curses.KEY_RIGHT:
+            if self.tab == TAB_LIBRARY:
+                self._enter_library()
+            elif self.current_track():
+                sec = float(self.settings.get("skipForward", 10))
+                self.mpv.seek_relative(sec)
+                self._status(f"Forward +{int(sec)}s")
             return
 
         if key == ord("/"):
@@ -1124,8 +1142,16 @@ class HertixTUI:
 
         if key == ord("n"): self._next(1);    return
         if key == ord("p"): self._previous(); return
-        if key == ord(">"): self.mpv.seek_relative( float(self.settings.get("skipForward", 10)));  return
-        if key == ord("<"): self.mpv.seek_relative(-float(self.settings.get("skipBackward", 10))); return
+        if key in (ord(">"), ord(".")):
+            sec = float(self.settings.get("skipForward", 10))
+            self.mpv.seek_relative(sec)
+            self._status(f"Forward +{int(sec)}s")
+            return
+        if key in (ord("<"), ord(",")):
+            sec = float(self.settings.get("skipBackward", 10))
+            self.mpv.seek_relative(-sec)
+            self._status(f"Rewind -{int(sec)}s")
+            return
 
         if key == ord("s"):
             self.lib["shuffle"] = not self.lib["shuffle"]
@@ -1392,6 +1418,23 @@ class HertixTUI:
                 self.lib["history"] = {}
                 save_library(self.lib)
                 self._status("Play history cleared")
+            elif key == "__cloud_sync__":
+                from . import cloud
+                sess = cloud.ensure_valid_session()
+                if not sess:
+                    self._status("Not signed in — run 'hertix login' first", dur=4.0)
+                else:
+                    self._status("Syncing cloud songs...")
+                    self._draw()
+                    n = cloud.sync_cloud_songs(sess)
+                    self.lib = load_library()
+                    self.account = cloud.account_summary(sess)
+                    self._status(f"Synced {n} cloud song(s)")
+            elif key == "__sign_out__":
+                from . import cloud
+                cloud.clear_session()
+                self.account = cloud.account_summary(None)
+                self._status("Signed out. Run 'hertix login' to switch accounts.", dur=5.0)
             elif key == "__help__":
                 self.overlay = "help"; self.ov_cursor = 0
 
@@ -1480,11 +1523,32 @@ class HertixTUI:
 
 
 def main():
+    from hertix_tui import cloud
+
+    args = sys.argv[1:]
+    if args and args[0] == "logout":
+        cloud.clear_session()
+        print("Signed out of Hertix.")
+        return
+
     if not shutil.which("mpv"):
         print("Error: mpv is required but not found in PATH.", file=sys.stderr)
         sys.exit(1)
 
-    initial_paths = sys.argv[1:]
+    force_login = bool(args and args[0] == "login")
+    initial_paths = args[1:] if force_login else args
+
+    if cloud.is_configured():
+        sess = None if force_login else cloud.ensure_valid_session()
+        if sess is None:
+            sess = cloud.interactive_login()
+        if sess is not None:
+            email = (sess.get("user") or {}).get("email")
+            if email:
+                print(f"♫  Signed in as {email} — syncing songs...")
+            added = cloud.sync_cloud_songs(sess)
+            if added:
+                print(f"   Added {added} cloud track(s) to library.")
 
     def _run(stdscr):
         init_colors()

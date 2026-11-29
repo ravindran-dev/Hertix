@@ -12,7 +12,7 @@ import zipfile
 
 HERTIX_DIR  = pathlib.Path(__file__).resolve().parent.parent
 DATA_DIR    = pathlib.Path.home() / ".local" / "share" / "hertix-tui"
-DATA_FILE   = pathlib.Path(os.environ.get("HERTIX_TUI_LIBRARY", str(HERTIX_DIR / "hertix-tui-library.json")))
+DATA_FILE   = pathlib.Path(os.environ.get("HERTIX_TUI_LIBRARY", str(DATA_DIR / "hertix-tui-library.json")))
 IMPORTS_DIR = pathlib.Path(os.environ.get("HERTIX_TUI_IMPORTS", str(DATA_DIR / "imports")))
 
 AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus", ".wma", ".webm"}

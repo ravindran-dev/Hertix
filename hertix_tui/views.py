@@ -51,6 +51,13 @@ LIBRARY_SECTIONS = [
 ]
 
 SETTINGS_ROWS = [
+    ("Account & Cloud",                 None,               "section"),
+    ("Signed in as",                    "__acct_email__",   "info"),
+    ("Auth provider",                   "__acct_provider__","info"),
+    ("Cloud sync",                      "__acct_cloud__",   "info"),
+    ("Sync cloud library",              "__cloud_sync__",   "action"),
+    ("Sign out / Switch account",       "__sign_out__",     "action"),
+    ("",                                None,               "sep"),
     ("Playback",                        None,               "section"),
     ("Speed",                           "speed",            "choice"),
     ("Skip forward",                    "skipForward",      "choice"),
@@ -561,11 +568,19 @@ def draw_settings_view(scr, y: int, x: int, h: int, w: int, app):
             attr = C(CP_WHITE)
         elif kind == "info":
             from .data import DATA_FILE
+            acct = getattr(app, "account", None) or {}
+            email = acct.get("email", "Not signed in (Offline)")
+            name = acct.get("name", "")
+            acct_disp = f"{name} <{email}>" if name and email and name != email else email
+            cloud_n = sum(1 for t in app.tracks if t.get("cloudId"))
             val = {
-                "__total__":    str(len(app.tracks)),
-                "__bytes__":    fmt_bytes(sum(t.get("bytes", 0) for t in app.tracks)),
-                "__pl_fav__":   f"{len(app.playlists)} playlists  /  {len(app.favorites)} favorites",
-                "__datafile__": str(DATA_FILE),
+                "__acct_email__":    acct_disp,
+                "__acct_provider__": acct.get("provider", "Offline"),
+                "__acct_cloud__":    f"{cloud_n} cloud track(s)" if acct.get("signed_in") else "Offline mode",
+                "__total__":         str(len(app.tracks)),
+                "__bytes__":         fmt_bytes(sum(t.get("bytes", 0) for t in app.tracks)),
+                "__pl_fav__":        f"{len(app.playlists)} playlists  /  {len(app.favorites)} favorites",
+                "__datafile__":      str(DATA_FILE),
             }.get(key, "")
             attr = C(CP_GRAY)
         elif kind == "action":
