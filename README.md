@@ -13,6 +13,7 @@ Hertix discovers music, manages authorized media downloads and conversion, and k
 | --- | --- | --- | --- |
 | Android 8+ | Kotlin, Jetpack Compose, Media3 | JDK 17, Android SDK 36 | Development APK; production signing required |
 | Windows x64 | React 19, TypeScript, Tauri 2, Rust | Node.js 22.16+, Rust/MSVC, C++ Build Tools, Windows SDK, WebView2 | NSIS installer or portable package |
+| Linux (Terminal) | Python 3 (`curses`), `mpv`, `yt-dlp`, `ffmpeg` | Python 3.10+ (stdlib), `mpv`, `yt-dlp`, `ffmpeg` | Direct download (`hertix-tui.py` + `hertix_tui/`) |
 | iOS | No target in this repository | — | — |
 
 ## Features
@@ -44,6 +45,17 @@ Queue policies, storage mechanisms and platform integration differ between Andro
 - Access capability-aware audio effects; unsupported features are explained or disabled.
 - Navigate through Home, Downloads, Library and Settings with animated glass surfaces, native blur on Android 12+, adaptive text and system-safe spacing.
 
+### Terminal TUI (Linux)
+
+<div align="center">
+  <img src="docs/images/hertix-tui.jpg" alt="Hertix Terminal TUI" width="900" />
+</div>
+
+- Full-screen terminal dashboard (`hertix-tui.py` + `hertix_tui/`) with **Home**, **Downloads**, **Library**, **Queue**, and **Settings** tabs.
+- Live audio visualizer, album artwork preview, waveform-style progress bar, shuffle/repeat/speed controls, and local library indexing (`All Songs`, `Favorites`, `Recently Played`, `Albums`, `Artists`, `Folders`).
+- Integrated YouTube & URL downloader (`[y]` YouTube, `[u]` URL) powered by `yt-dlp` + `ffmpeg`, plus `mpv` IPC playback.
+- Keyboard-first navigation: `Tab` switch tabs, `Space` play/pause, `n`/`p` next/prev, `>`/`<` seek, `/` search, `a` add folder/file, `?` help, `q` quit.
+
 See [player behavior and persistence](docs/MUSIC_PLAYER.md) and the [device audit](docs/MUSIC_PLAYER_AUDIT.md) for tested behavior and platform limitations.
 
 ## Get started
@@ -53,6 +65,20 @@ Clone the repository:
 ```sh
 git clone https://github.com/ravindran-dev/Hertix.git
 cd Hertix
+```
+
+### Terminal TUI (Direct Download — No Clone Needed)
+
+Requirements: `python3`, `mpv`, `yt-dlp`, `ffmpeg` (optional: `chafa` or Kitty/Sixel terminal for cover art).
+
+- **Direct archive download:** [Download Hertix (`main.tar.gz`)](https://github.com/ravindran-dev/Hertix/archive/refs/heads/main.tar.gz) · [Download ZIP (`main.zip`)](https://github.com/ravindran-dev/Hertix/archive/refs/heads/main.zip)
+- **One-command download & run (fetches only `hertix-tui.py` and `hertix_tui/` without cloning):**
+
+```sh
+mkdir -p ~/.local/share/hertix-tui && \
+curl -fsSL https://github.com/ravindran-dev/Hertix/archive/refs/heads/main.tar.gz | \
+  tar -xz --strip-components=1 -C ~/.local/share/hertix-tui Hertix-main/hertix-tui.py Hertix-main/hertix_tui && \
+python3 ~/.local/share/hertix-tui/hertix-tui.py
 ```
 
 ### Android
@@ -100,6 +126,8 @@ The applications share product identity and media workflows, while each platform
 Read the [architecture guide](docs/architecture.md) for component boundaries, data flows, recovery and extension rules.
 
 ```text
+hertix-tui.py            Terminal TUI entrypoint
+hertix_tui/              Terminal TUI modules (app, player, visualizer, artwork, downloader)
 android/                 Native Android app, services, tests and licensing
 src/                     React interface, API boundary, store and utilities
 src-tauri/               Rust desktop runtime and media pipeline
