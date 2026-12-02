@@ -6,6 +6,7 @@ import os
 import pathlib
 import random
 import shutil
+import signal
 import sys
 import threading
 import time
@@ -1166,9 +1167,15 @@ class HertixTUI:
             return
 
         if key in (ord("+"), ord("=")):
-            self.mpv.set_volume(self.mpv.volume + 5); return
+            self.mpv.set_volume(self.mpv.volume + 5)
+            self.lib["volume"] = self.mpv.volume
+            save_library(self.lib)
+            return
         if key == ord("-"):
-            self.mpv.set_volume(self.mpv.volume - 5); return
+            self.mpv.set_volume(self.mpv.volume - 5)
+            self.lib["volume"] = self.mpv.volume
+            save_library(self.lib)
+            return
 
         if key == ord("f"):
             ids = list(self.multi_sel) if self.multi_sel else self._single_sel_ids()
@@ -1448,6 +1455,10 @@ class HertixTUI:
         self._handle_mpv_events()
         self._handle_download_events()
 
+        if self.lib.get("volume") != self.mpv.volume:
+            self.lib["volume"] = self.mpv.volume
+            save_library(self.lib)
+
         if not self.mpv.paused and not self.mpv.idle:
             self._heard_ms += dt * 1000
             t = self.current_track()
@@ -1489,29 +1500,53 @@ class HertixTUI:
 
         last_draw = 0.0
         last_tick = 0.0
+        pending_nav = [0]
+        pid_path = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "hertix-tui.pid"
+        try:
+            pid_path.write_text(str(os.getpid()))
+        except OSError:
+            pass
+        signal.signal(signal.SIGUSR1, lambda *_: pending_nav.__setitem__(0, 1))
+        signal.signal(signal.SIGUSR2, lambda *_: pending_nav.__setitem__(0, -1))
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, lambda *_: setattr(self, "_quit", True))
 
-        while not self._quit:
-            while True:
-                try:
-                    key = self.scr.getch()
-                except curses.error:
-                    key = -1
-                if key == -1:
-                    break
-                self._handle_key(key)
-                if self._quit:
-                    break
+        try:
+            while not self._quit:
+                if pending_nav[0] != 0:
+                    nav = pending_nav[0]
+                    pending_nav[0] = 0
+                    if nav > 0:
+                        self._next(1)
+                    else:
+                        self._previous()
 
-            now = time.time()
-            if now - last_tick >= 0.25:
-                self._tick()
-                last_tick = now
+                while True:
+                    try:
+                        key = self.scr.getch()
+                    except curses.error:
+                        key = -1
+                    if key == -1:
+                        break
+                    self._handle_key(key)
+                    if self._quit:
+                        break
 
-            if now - last_draw >= 0.05:
-                self._draw()
-                last_draw = now
+                now = time.time()
+                if now - last_tick >= 0.25:
+                    self._tick()
+                    last_tick = now
 
-            time.sleep(0.02)
+                if now - last_draw >= 0.05:
+                    self._draw()
+                    last_draw = now
+
+                time.sleep(0.02)
+        finally:
+            try:
+                pid_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
         if self.settings.get("rememberPosition", True):
             self.lib["position"] = int(self.mpv.position * 1000)
