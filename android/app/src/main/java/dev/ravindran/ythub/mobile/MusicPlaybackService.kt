@@ -29,6 +29,7 @@ class MusicPlaybackService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val crossfade = CrossfadeController()
     private var restored = false
+    private var pendingWidgetAction: String? = null
     private var lastSaved = 0L
     private var counted = ""
     private var heardMs = 0L
@@ -169,8 +170,25 @@ class MusicPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId("playback")
+            .setChannelName(R.string.playback_channel_name)
+            .setNotificationId(8)
+            .build().apply {
+                setSmallIcon(R.drawable.hertix_notification)
+            }
+        setMediaNotificationProvider(notificationProvider)
         activeDeck = buildDeck(handleAudioFocus = true)
-        session = MediaSession.Builder(this, activeDeck).setSessionActivity(PendingIntent.getActivity(this, 700, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
+        session = MediaSession.Builder(this, activeDeck)
+            .setSessionActivity(
+                PendingIntent.getActivity(
+                    this,
+                    700,
+                    Intent(this, MainActivity::class.java).putExtra("open_player", true),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            )
+            .build()
         MusicPlayback.engineSettings = { applySettings() }
         scope.launch {
         MusicRepository.ready.first { it }
@@ -184,7 +202,54 @@ class MusicPlaybackService : MediaSessionService() {
         activeDeck.repeatMode = saved.repeat.coerceIn(0, 2); activeDeck.shuffleModeEnabled = saved.shuffle
         restored = true
         applySettings(); handler.post(tick)
+        pendingWidgetAction?.let { action ->
+            pendingWidgetAction = null
+            handleWidgetAction(action)
         }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action
+        if (action in listOf(HertixMusicWidgetProvider.ACTION_TOGGLE, HertixMusicWidgetProvider.ACTION_NEXT, HertixMusicWidgetProvider.ACTION_PREV)) {
+            if (restored) handleWidgetAction(action!!) else pendingWidgetAction = action
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun handleWidgetAction(action: String) {
+        if (!::activeDeck.isInitialized) return
+        if (activeDeck.mediaItemCount == 0) {
+            val saved = MusicRepository.state.value
+            val (queue, index) = MusicRules.restore(saved.queue, saved.queueIndex, saved.tracks)
+            val byId = saved.tracks.associateBy { it.id }
+            val media = queue.mapNotNull { id -> byId[id]?.asMediaItem() }
+            if (media.isNotEmpty()) {
+                activeDeck.setMediaItems(media, index, if (saved.settings.rememberPosition) saved.position.coerceAtLeast(0) else 0)
+                activeDeck.prepare()
+            }
+        }
+        when (action) {
+            HertixMusicWidgetProvider.ACTION_TOGGLE -> {
+                if (activeDeck.playWhenReady && activeDeck.playbackState != Player.STATE_ENDED) {
+                    activeDeck.pause()
+                } else if (activeDeck.mediaItemCount > 0) {
+                    if (activeDeck.playbackState == Player.STATE_ENDED) activeDeck.seekToDefaultPosition()
+                    activeDeck.prepare()
+                    activeDeck.play()
+                }
+            }
+            HertixMusicWidgetProvider.ACTION_NEXT -> {
+                cancelCrossfade(false)
+                if (activeDeck.hasNextMediaItem()) activeDeck.seekToNextMediaItem()
+            }
+            HertixMusicWidgetProvider.ACTION_PREV -> {
+                cancelCrossfade(false)
+                activeDeck.seekToPrevious()
+            }
+        }
+        MusicPlayback.publish(activeDeck, eq, bass)
+        HertixMusicWidgetProvider.requestUpdate(this, MusicPlayback.state.value)
     }
     private fun applySettings() {
         val settings = MusicRepository.state.value.settings
@@ -353,9 +418,22 @@ private class FixedShuffleOrder(private val order: IntArray) : ShuffleOrder {
         ShuffleOrder.DefaultShuffleOrder((order.size - (indexToExclusive - indexFrom)).coerceAtLeast(0))
     override fun cloneAndClear(): ShuffleOrder = ShuffleOrder.DefaultShuffleOrder(0)
 }
-internal fun LocalTrack.asMediaItem(): MediaItem = MediaItem.Builder().setMediaId(id).setUri(uri)
-    .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)
-        .setArtworkUri(artwork.takeIf { it.isNotEmpty() }?.let { android.net.Uri.fromFile(java.io.File(it)) }).build()).build()
+internal fun LocalTrack.asMediaItem(): MediaItem {
+    val artUri = artwork.takeIf { it.isNotEmpty() && java.io.File(it).isFile }
+        ?.let { android.net.Uri.fromFile(java.io.File(it)) }
+        ?: android.net.Uri.parse("android.resource://dev.ravindran.ythub.mobile/${R.drawable.hertix_symbol}")
+    return MediaItem.Builder().setMediaId(id).setUri(uri)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtist(artist)
+                .setAlbumTitle(album)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                .setIsPlayable(true)
+                .setArtworkUri(artUri)
+                .build()
+        ).build()
+}
 
 object MusicPlayback {
     private var controller: MediaController? = null
@@ -369,10 +447,12 @@ object MusicPlayback {
     val state = _state.asStateFlow()
     val error = MutableStateFlow<String?>(null)
     val downloadToPlay = MutableStateFlow<String?>(null)
+    val openPlayer = MutableStateFlow(false)
     @Volatile internal var deadline = 0L
     internal var sleepMode = "Off"
     internal var engineSettings: (() -> Unit)? = null
     fun init(ctx: Context) { context = ctx.applicationContext }
+    fun isConnected(): Boolean = controller?.isConnected == true
     private fun command(action: (MediaController) -> Unit) {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (!MusicRepository.ready.value) { scope.launch { MusicRepository.ready.first { it }; command(action) }; return }
@@ -449,5 +529,8 @@ object MusicPlayback {
             error.value, deadline, sleepMode, runCatching { eq?.let { effect -> (0 until effect.numberOfBands.toInt()).map { effect.getCenterFreq(it.toShort()) / 1000 } } }.getOrNull().orEmpty(),
             runCatching { eq?.bandLevelRange?.let { it[0].toInt() to it[1].toInt() } }.getOrNull() ?: (-1500 to 1500), eq != null, bass?.strengthSupported == true, runCatching { eq?.let { e -> (0 until e.numberOfPresets.toInt()).map { e.getPresetName(it.toShort()) } } }.getOrNull().orEmpty(),
             runCatching { eq?.let { e -> (0 until e.numberOfBands.toInt()).map { e.getBandLevel(it.toShort()).toInt() } } }.getOrNull().orEmpty())
+        if (::context.isInitialized) {
+            HertixMusicWidgetProvider.requestUpdateIfChanged(context, _state.value)
+        }
     }
 }

@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); receiveShare(intent) }
     private fun receiveShare(intent: Intent?) {
         if(intent?.getBooleanExtra("open_account",false)==true) {CloudBackupPolicy.openAccount.value=true;intent.removeExtra("open_account")}
+        if(intent?.getBooleanExtra("open_player",false)==true) {MusicPlayback.openPlayer.value=true;intent.removeExtra("open_player")}
         intent?.getStringExtra("play_download")?.let { MusicPlayback.downloadToPlay.value = it; intent.removeExtra("play_download") }
         if (intent?.action == Intent.ACTION_SEND) {
             val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
@@ -120,6 +121,7 @@ class MainActivity : ComponentActivity() {
     val jobs by DownloadStore.items.collectAsStateWithLifecycle()
     val musicMessage by MusicRepository.message.collectAsStateWithLifecycle()
     val playDownload by MusicPlayback.downloadToPlay.collectAsStateWithLifecycle()
+    val openPlayerRequest by MusicPlayback.openPlayer.collectAsStateWithLifecycle()
     val playerError by MusicPlayback.error.collectAsStateWithLifecycle()
     val engine by DownloadStore.engine.collectAsStateWithLifecycle()
     val shared by DownloadStore.sharedUrl.collectAsStateWithLifecycle()
@@ -229,6 +231,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     LaunchedEffect(musicMessage) { if (musicMessage != null) { error = musicMessage; MusicRepository.message.value = null } }
+    LaunchedEffect(openPlayerRequest) { if (openPlayerRequest) { openPlayer(); MusicPlayback.openPlayer.value = false } }
     LaunchedEffect(playerError) { if (playerError != null) { error = playerError; MusicPlayback.error.value = null } }
     LaunchedEffect(Unit) { if (MusicRepository.state.value.settings.restoreTrack) MusicPlayback.restore() }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}

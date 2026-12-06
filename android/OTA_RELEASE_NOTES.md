@@ -1,3 +1,9 @@
+Hertix 1.0.25
+
+- Add adaptive HERTIX home-screen music widget (compact and expanded layouts) with artwork, track/artist info, play/pause/previous/next controls, and cold-start playback recovery.
+- Improve lock-screen media controls and Media3 playback notification with dedicated "playback" channel (ID 8), HERTIX notification icon, music MediaMetadata, and fallback artwork.
+- Deep-link widget, notification, and lock-screen taps directly to the HERTIX player screen.
+
 Hertix 1.0.24
 
 - Add true equal-power audio crossfade (1–12s, off by default) in Playback settings with dual-deck Media3 overlap and pause/resume/skip/shuffle/repeat handling.

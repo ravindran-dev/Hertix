@@ -1,0 +1,5 @@
+<resources>
+    <string name="playback_channel_name">Playback</string>
+    <string name="widget_name">HERTIX Player</string>
+    <string name="widget_description">Control HERTIX music playback from your home screen</string>
+</resources>
