@@ -115,20 +115,20 @@ class HertixMusicWidgetProvider : AppWidgetProvider() {
         @Volatile private var lastSignature: WidgetDisplayState? = null
         private val artworkCache = object : LruCache<String, Bitmap>(16) {}
 
-        fun requestUpdateIfChanged(context: Context, snapshot: PlaybackSnapshot) {
+        internal fun requestUpdateIfChanged(context: Context, snapshot: PlaybackSnapshot) {
             val state = WidgetStateResolver.resolve(snapshot, MusicRepository.state.value)
             if (state == lastSignature) return
             lastSignature = state
             refreshAll(context, state)
         }
 
-        fun requestUpdate(context: Context, snapshot: PlaybackSnapshot) {
+        internal fun requestUpdate(context: Context, snapshot: PlaybackSnapshot) {
             val state = WidgetStateResolver.resolve(snapshot, MusicRepository.state.value)
             lastSignature = state
             refreshAll(context, state)
         }
 
-        fun refreshAll(context: Context, state: WidgetDisplayState = currentDisplayState()) {
+        internal fun refreshAll(context: Context, state: WidgetDisplayState = currentDisplayState()) {
             val manager = AppWidgetManager.getInstance(context) ?: return
             val ids = manager.getAppWidgetIds(ComponentName(context, HertixMusicWidgetProvider::class.java))
             if (ids.isEmpty()) return
