@@ -1,3 +1,9 @@
+Hertix 1.0.24
+
+- Add true equal-power audio crossfade (1–12s, off by default) in Playback settings with dual-deck Media3 overlap and pause/resume/skip/shuffle/repeat handling.
+- Preserve native Media3 gapless playback when crossfade is off.
+- Add automatic recovery of interrupted and queued downloads after app restart or device reboot via JobScheduler + BOOT_COMPLETED receiver, with partial-file validation and paused/cancelled job exclusion.
+
 Hertix 1.0.23
 
 - Search exact-video, regional catalog and transliterated title sources together, keeping responsive results and prioritizing synchronized lyrics.

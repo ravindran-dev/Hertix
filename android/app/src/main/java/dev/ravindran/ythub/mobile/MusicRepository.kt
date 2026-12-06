@@ -70,7 +70,7 @@ object MusicRepository {
     }
     fun settings(value: PlayerPreferences) {
         require(value.speed in listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f))
-        update { it.copy(settings = value) }; MusicPlayback.applySettings()
+        update { it.copy(settings = value.copy(crossfadeSeconds = CrossfadeRules.clampSeconds(value.crossfadeSeconds))) }; MusicPlayback.applySettings()
     }
     internal fun editLocal(change: (MusicState) -> MusicState) = localUpdate(change)
     fun favorite(id: String) = localUpdate { it.copy(favorites = if (id in it.favorites) it.favorites - id else it.favorites + id) }

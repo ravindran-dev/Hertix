@@ -20,7 +20,8 @@ data class PlayerPreferences(
     val notifyPlaylist: Boolean = true, val rememberPosition: Boolean = true, val restoreTrack: Boolean = true,
     val autoNext: Boolean = true, val background: Boolean = true, val speed: Float = 1f,
     val skipForward: Int = 10, val skipBackward: Int = 10, val libraryLayout: String = "Grid", val songsLayout: String = "Compact",
-    val equalizer: Boolean = false, val preset: String = "Flat", val bands: List<Int> = emptyList(), val bass: Int = 0
+    val equalizer: Boolean = false, val preset: String = "Flat", val bands: List<Int> = emptyList(), val bass: Int = 0,
+    val crossfadeSeconds: Int = 0
 )
 data class MusicState(
     val version: Int = 2, val tracks: List<LocalTrack> = emptyList(), val playlists: List<LocalPlaylist> = emptyList(),

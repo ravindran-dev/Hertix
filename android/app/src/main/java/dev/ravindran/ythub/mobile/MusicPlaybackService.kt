@@ -12,6 +12,7 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -21,86 +22,175 @@ import kotlinx.coroutines.flow.asStateFlow
 /** The service owns the sole engine; UI and system controls share its MediaSession. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MusicPlaybackService : MediaSessionService() {
-    private lateinit var player: ExoPlayer
+    private lateinit var activeDeck: ExoPlayer
+    private var standbyDeck: ExoPlayer? = null
     private var session: MediaSession? = null
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val crossfade = CrossfadeController()
     private var restored = false
     private var lastSaved = 0L
     private var counted = ""
     private var heardMs = 0L
     private var eq: Equalizer? = null
     private var bass: BassBoost? = null
+    private val fadeTick = object : Runnable {
+        override fun run() {
+            if (crossfade.phase != CrossfadePhase.FADING) return
+            val now = SystemClock.elapsedRealtime()
+            if (!activeDeck.isPlaying) {
+                crossfade.pause(now)
+                standbyDeck?.pause()
+                return
+            }
+            val progress = crossfade.progress(now)
+            val (outGain, inGain) = CrossfadeRules.equalPowerGains(progress)
+            activeDeck.volume = outGain
+            standbyDeck?.volume = inGain
+            if (progress >= 1f) {
+                completeCrossfade()
+            } else {
+                handler.postDelayed(this, 30L)
+            }
+        }
+    }
     private val tick = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
-            if (MusicRules.sleepExpired(MusicPlayback.deadline, now)) MusicPlayback.cancelTimer().also { player.pause() }
-            if (player.isPlaying) {
+            if (MusicRules.sleepExpired(MusicPlayback.deadline, now)) MusicPlayback.cancelTimer().also { cancelCrossfade(false); activeDeck.pause() }
+            if (activeDeck.isPlaying) {
                 heardMs += 500
-                val id = player.currentMediaItem?.mediaId.orEmpty()
+                val id = activeDeck.currentMediaItem?.mediaId.orEmpty()
                 if (id != counted && heardMs >= 5000) { MusicRepository.played(id); counted = id }
             }
-            MusicPlayback.publish(player, eq, bass)
+            evaluateCrossfade(now)
+            MusicPlayback.publish(activeDeck, eq, bass)
             if (now - lastSaved >= 5000) { save(); lastSaved = now }
             handler.postDelayed(this, 500)
         }
     }
-    override fun onCreate() {
-        super.onCreate()
-        player = ExoPlayer.Builder(this).build().apply {
-            setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
-            setHandleAudioBecomingNoisy(true)
-            setWakeMode(C.WAKE_MODE_LOCAL)
-        }
-        session = MediaSession.Builder(this, player).setSessionActivity(PendingIntent.getActivity(this, 700, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
-        MusicPlayback.engineSettings = { applySettings() }
-        player.addListener(object : Player.Listener {
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                MusicPlayback.lastPlayIntent = "$playWhenReady reason=$reason settings=${MusicRepository.state.value.settings} timer=${MusicPlayback.sleepMode}"
-                android.util.Log.d("YTHubPlayback", MusicPlayback.lastPlayIntent)
+    private fun musicAudioAttributes(): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+        .build()
+
+    private fun buildDeck(handleAudioFocus: Boolean): ExoPlayer = ExoPlayer.Builder(this).build().apply {
+        setAudioAttributes(musicAudioAttributes(), handleAudioFocus)
+        setHandleAudioBecomingNoisy(handleAudioFocus)
+        setWakeMode(C.WAKE_MODE_LOCAL)
+        addListener(deckListener(this))
+    }
+
+    private fun deckListener(deck: ExoPlayer) = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (deck !== activeDeck) return
+            MusicPlayback.lastPlayIntent = "$playWhenReady reason=$reason settings=${MusicRepository.state.value.settings} timer=${MusicPlayback.sleepMode}"
+            android.util.Log.d("YTHubPlayback", MusicPlayback.lastPlayIntent)
+            if (!playWhenReady && crossfade.phase == CrossfadePhase.FADING) {
+                crossfade.pause(SystemClock.elapsedRealtime())
+                standbyDeck?.pause()
+            } else if (playWhenReady && crossfade.phase == CrossfadePhase.PAUSED) {
+                standbyDeck?.play()
+                crossfade.resume(SystemClock.elapsedRealtime())
+                handler.removeCallbacks(fadeTick)
+                handler.post(fadeTick)
             }
-            override fun onEvents(player: Player, events: Player.Events) { MusicPlayback.publish(player, eq, bass) }
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                heardMs = 0; counted = ""
-                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
-                    if (MusicPlayback.sleepMode == "End of track" || !MusicRepository.state.value.settings.autoNext) {
-                        player.pause(); MusicPlayback.cancelTimer()
-                    }
+        }
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (deck === activeDeck) MusicPlayback.publish(activeDeck, eq, bass)
+        }
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (deck !== activeDeck) return
+            cancelCrossfade(false)
+            heardMs = 0; counted = ""
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                if (MusicPlayback.sleepMode == "End of track" || !MusicRepository.state.value.settings.autoNext) {
+                    activeDeck.pause(); MusicPlayback.cancelTimer()
+                }
+            }
+            save()
+        }
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (deck !== activeDeck) return
+            if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT || reason == Player.DISCONTINUITY_REASON_REMOVE || reason == Player.DISCONTINUITY_REASON_SKIP) {
+                cancelCrossfade(false)
+            }
+            if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && MusicPlayback.sleepMode == "End of playlist" && oldPosition.mediaItemIndex >= 0 && activeDeck.currentTimeline.getNextWindowIndex(oldPosition.mediaItemIndex, Player.REPEAT_MODE_OFF, activeDeck.shuffleModeEnabled) == C.INDEX_UNSET) {
+                activeDeck.pause(); MusicPlayback.cancelTimer()
+            }
+        }
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (deck !== activeDeck) return
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) cancelCrossfade(false)
+        }
+        override fun onPlaybackStateChanged(state: Int) {
+            if (deck !== activeDeck) return
+            if (state == Player.STATE_ENDED && MusicPlayback.sleepMode in listOf("End of playlist", "End of track")) { activeDeck.pause(); MusicPlayback.cancelTimer() }
+        }
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (deck !== activeDeck) return
+            if (!isPlaying) {
+                if (crossfade.phase == CrossfadePhase.FADING) {
+                    crossfade.pause(SystemClock.elapsedRealtime())
+                    standbyDeck?.pause()
                 }
                 save()
+            } else if (crossfade.phase == CrossfadePhase.PAUSED) {
+                standbyDeck?.play()
+                crossfade.resume(SystemClock.elapsedRealtime())
+                handler.removeCallbacks(fadeTick)
+                handler.post(fadeTick)
             }
-            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && MusicPlayback.sleepMode == "End of playlist" && oldPosition.mediaItemIndex >= 0 && player.currentTimeline.getNextWindowIndex(oldPosition.mediaItemIndex, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled) == C.INDEX_UNSET) {
-                    player.pause(); MusicPlayback.cancelTimer()
-                }
+        }
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            if (deck !== activeDeck) return
+            attachEffects(audioSessionId)
+        }
+        override fun onPlayerError(error: PlaybackException) {
+            if (deck !== activeDeck) {
+                cancelCrossfade(false)
+                return
             }
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED && MusicPlayback.sleepMode in listOf("End of playlist", "End of track")) { player.pause(); MusicPlayback.cancelTimer() }
-            }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) save() }
-            override fun onAudioSessionIdChanged(audioSessionId: Int) { releaseEffects(); if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-                eq = runCatching { Equalizer(0, audioSessionId) }.getOrNull()
-                bass = runCatching { BassBoost(0, audioSessionId) }.getOrNull(); applySettings()
-            } }
-            override fun onPlayerError(error: PlaybackException) { MusicPlayback.lastPlaybackError = "Cannot play this file: ${error.localizedMessage}"; MusicPlayback.error.value = "Cannot play this file: ${error.localizedMessage}. Rescan the library to check access."; save() }
-        })
+            cancelCrossfade(false)
+            MusicPlayback.lastPlaybackError = "Cannot play this file: ${error.localizedMessage}"
+            MusicPlayback.error.value = "Cannot play this file: ${error.localizedMessage}. Rescan the library to check access."
+            save()
+        }
+    }
+
+    private fun attachEffects(audioSessionId: Int) {
+        releaseEffects()
+        if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+            eq = runCatching { Equalizer(0, audioSessionId) }.getOrNull()
+            bass = runCatching { BassBoost(0, audioSessionId) }.getOrNull()
+            applySettings()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        activeDeck = buildDeck(handleAudioFocus = true)
+        session = MediaSession.Builder(this, activeDeck).setSessionActivity(PendingIntent.getActivity(this, 700, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
+        MusicPlayback.engineSettings = { applySettings() }
         scope.launch {
         MusicRepository.ready.first { it }
         val saved = MusicRepository.state.value
-        if (saved.settings.restoreTrack && player.mediaItemCount == 0) {
+        if (saved.settings.restoreTrack && activeDeck.mediaItemCount == 0) {
             val (queue, index) = MusicRules.restore(saved.queue, saved.queueIndex, saved.tracks)
             val byId = saved.tracks.associateBy { it.id }
             val media = queue.mapNotNull { id -> byId[id]?.asMediaItem() }
-            if (media.isNotEmpty()) { player.setMediaItems(media, index, if (saved.settings.rememberPosition && saved.queue.getOrNull(saved.queueIndex) == queue.getOrNull(index)) saved.position.coerceAtLeast(0) else 0); player.prepare() }
+            if (media.isNotEmpty()) { activeDeck.setMediaItems(media, index, if (saved.settings.rememberPosition && saved.queue.getOrNull(saved.queueIndex) == queue.getOrNull(index)) saved.position.coerceAtLeast(0) else 0); activeDeck.prepare() }
         }
-        player.repeatMode = saved.repeat.coerceIn(0, 2); player.shuffleModeEnabled = saved.shuffle
+        activeDeck.repeatMode = saved.repeat.coerceIn(0, 2); activeDeck.shuffleModeEnabled = saved.shuffle
         restored = true
         applySettings(); handler.post(tick)
         }
     }
     private fun applySettings() {
         val settings = MusicRepository.state.value.settings
-        player.setPlaybackSpeed(settings.speed)
+        activeDeck.setPlaybackSpeed(settings.speed)
+        standbyDeck?.setPlaybackSpeed(settings.speed)
+        if (CrossfadeRules.clampSeconds(settings.crossfadeSeconds) == 0) cancelCrossfade(releaseStandby = true)
         runCatching {
             eq?.let { effect ->
                 check(effect.setEnabled(settings.equalizer) == android.media.audiofx.AudioEffect.SUCCESS) { "Equalizer could not be enabled on this output" }
@@ -112,21 +202,156 @@ class MusicPlaybackService : MediaSessionService() {
             bass?.let { check(it.setEnabled(settings.bass > 0) == android.media.audiofx.AudioEffect.SUCCESS) { "Bass boost is unavailable on this output" }; if (it.strengthSupported) it.setStrength(settings.bass.coerceIn(0, 1000).toShort()) }
         }.onFailure { releaseEffects(); MusicPlayback.error.value = "Audio effect unavailable: ${it.message}" }
     }
+    private fun evaluateCrossfade(nowMs: Long) {
+        if (crossfade.phase == CrossfadePhase.FADING || crossfade.phase == CrossfadePhase.PAUSED) return
+        val settings = MusicRepository.state.value.settings
+        val requestedSeconds = CrossfadeRules.clampSeconds(settings.crossfadeSeconds)
+        if (requestedSeconds == 0) {
+            if (crossfade.phase != CrossfadePhase.IDLE || standbyDeck != null) cancelCrossfade(releaseStandby = true)
+            if (activeDeck.volume != 1f) activeDeck.volume = 1f
+            return
+        }
+        val duration = activeDeck.duration
+        val pos = activeDeck.currentPosition
+        if (duration <= 0L || pos < 0L) return
+        val nextIndex = CrossfadeRules.nextMediaIndex(activeDeck.currentMediaItemIndex, activeDeck.mediaItemCount, activeDeck.repeatMode, activeDeck.nextMediaItemIndex)
+        val hasNextWithoutRepeat = activeDeck.currentMediaItemIndex >= 0 &&
+            activeDeck.currentTimeline.getNextWindowIndex(activeDeck.currentMediaItemIndex, Player.REPEAT_MODE_OFF, activeDeck.shuffleModeEnabled) != C.INDEX_UNSET
+        if (!CrossfadeRules.shouldCrossfade(requestedSeconds, activeDeck.isPlaying, settings.autoNext, MusicPlayback.sleepMode, duration, nextIndex, hasNextWithoutRepeat)) {
+            if (crossfade.phase != CrossfadePhase.IDLE) cancelCrossfade(releaseStandby = false)
+            return
+        }
+        val nextId = activeDeck.getMediaItemAt(nextIndex).mediaId
+        val nextDuration = MusicRepository.state.value.tracks.firstOrNull { it.id == nextId }?.durationMs
+            ?: standbyDeck?.duration?.takeIf { it > 0L } ?: 0L
+        val effectiveMs = CrossfadeRules.effectiveFadeMs(requestedSeconds, duration, nextDuration)
+        if (effectiveMs <= 0L) return
+        val speed = activeDeck.playbackParameters.speed.coerceAtLeast(0.25f)
+        val remainingMs = ((duration - pos) / speed).toLong().coerceAtLeast(0L)
+        if (crossfade.phase == CrossfadePhase.IDLE && remainingMs <= effectiveMs + CrossfadeRules.PREPARE_LEAD_MS) {
+            prepareStandbyDeck(nextIndex)
+            crossfade.beginPreparing(nextIndex, effectiveMs)
+        } else if (crossfade.phase == CrossfadePhase.PREPARING) {
+            if (crossfade.targetIndex != nextIndex) {
+                cancelCrossfade(releaseStandby = false)
+                return
+            }
+            if (remainingMs <= effectiveMs) {
+                val deck = standbyDeck ?: return
+                if (deck.playbackState == Player.STATE_READY || deck.playbackState == Player.STATE_BUFFERING) {
+                    deck.volume = 0f
+                    deck.play()
+                    crossfade.startFading(nowMs, effectiveMs)
+                    handler.removeCallbacks(fadeTick)
+                    handler.post(fadeTick)
+                }
+            }
+        }
+    }
+
+    private fun prepareStandbyDeck(nextIndex: Int) {
+        val deck = standbyDeck ?: buildDeck(handleAudioFocus = false).also { standbyDeck = it }
+        val items = (0 until activeDeck.mediaItemCount).map { activeDeck.getMediaItemAt(it) }
+        deck.volume = 0f
+        deck.playWhenReady = false
+        deck.repeatMode = activeDeck.repeatMode
+        deck.shuffleModeEnabled = activeDeck.shuffleModeEnabled
+        deck.playbackParameters = activeDeck.playbackParameters
+        deck.setMediaItems(items, nextIndex, 0L)
+        if (activeDeck.shuffleModeEnabled && !activeDeck.currentTimeline.isEmpty) {
+            deck.setShuffleOrder(FixedShuffleOrder(extractShuffleOrder(activeDeck.currentTimeline)))
+        }
+        deck.prepare()
+    }
+
+    private fun extractShuffleOrder(timeline: Timeline): IntArray {
+        val count = timeline.windowCount
+        val order = IntArray(count)
+        var i = 0
+        var idx = timeline.getFirstWindowIndex(true)
+        while (idx != C.INDEX_UNSET && i < count) {
+            order[i++] = idx
+            idx = timeline.getNextWindowIndex(idx, Player.REPEAT_MODE_OFF, true)
+        }
+        return if (i == count) order else IntArray(count) { it }
+    }
+
+    private fun completeCrossfade() {
+        val incoming = standbyDeck ?: run { cancelCrossfade(false); return }
+        val outgoing = activeDeck
+        incoming.volume = 1f
+        incoming.setAudioAttributes(musicAudioAttributes(), true)
+        incoming.setHandleAudioBecomingNoisy(true)
+        outgoing.setAudioAttributes(musicAudioAttributes(), false)
+        outgoing.setHandleAudioBecomingNoisy(false)
+        activeDeck = incoming
+        standbyDeck = outgoing
+        session?.player = incoming
+        crossfade.reset()
+        outgoing.pause()
+        outgoing.clearMediaItems()
+        outgoing.volume = 1f
+        attachEffects(incoming.audioSessionId)
+        applySettings()
+        heardMs = 0
+        counted = ""
+        MusicPlayback.publish(incoming, eq, bass)
+        save()
+    }
+
+    private fun cancelCrossfade(releaseStandby: Boolean) {
+        handler.removeCallbacks(fadeTick)
+        crossfade.reset()
+        if (::activeDeck.isInitialized && activeDeck.volume != 1f) activeDeck.volume = 1f
+        standbyDeck?.let { deck ->
+            deck.pause()
+            deck.clearMediaItems()
+            deck.volume = 1f
+            if (releaseStandby) {
+                deck.release()
+                standbyDeck = null
+            }
+        }
+    }
+
     private fun save() {
-        if (!::player.isInitialized || !restored) return
-        MusicRepository.update { it.copy(queue = (0 until player.mediaItemCount).map { i -> player.getMediaItemAt(i).mediaId }, queueIndex = player.currentMediaItemIndex.coerceAtLeast(0),
-            position = if (it.settings.rememberPosition) player.currentPosition.coerceAtLeast(0) else 0, repeat = player.repeatMode, shuffle = player.shuffleModeEnabled) }
+        if (!::activeDeck.isInitialized || !restored) return
+        MusicRepository.update { it.copy(queue = (0 until activeDeck.mediaItemCount).map { i -> activeDeck.getMediaItemAt(i).mediaId }, queueIndex = activeDeck.currentMediaItemIndex.coerceAtLeast(0),
+            position = if (it.settings.rememberPosition) activeDeck.currentPosition.coerceAtLeast(0) else 0, repeat = activeDeck.repeatMode, shuffle = activeDeck.shuffleModeEnabled) }
     }
     private fun releaseEffects() { eq?.release(); eq = null; bass?.release(); bass = null }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!MusicRepository.state.value.settings.background) player.pause()
-        if (!player.playWhenReady || player.mediaItemCount == 0 || player.playbackState == Player.STATE_ENDED) stopSelf()
+        if (!MusicRepository.state.value.settings.background) { cancelCrossfade(false); activeDeck.pause() }
+        if (!activeDeck.playWhenReady || activeDeck.mediaItemCount == 0 || activeDeck.playbackState == Player.STATE_ENDED) stopSelf()
     }
     override fun onDestroy() {
-        save(); scope.cancel(); handler.removeCallbacksAndMessages(null); releaseEffects(); MusicPlayback.engineSettings = null
-        session?.release(); player.release(); super.onDestroy()
+        save(); cancelCrossfade(releaseStandby = true); scope.cancel(); handler.removeCallbacksAndMessages(null); releaseEffects(); MusicPlayback.engineSettings = null
+        session?.release(); activeDeck.release(); super.onDestroy()
     }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class FixedShuffleOrder(private val order: IntArray) : ShuffleOrder {
+    private val indexByItem = IntArray(order.size).apply {
+        order.forEachIndexed { pos, item -> if (item in indices) this[item] = pos }
+    }
+    override fun getLength(): Int = order.size
+    override fun getNextIndex(index: Int): Int {
+        val pos = indexByItem.getOrNull(index) ?: return C.INDEX_UNSET
+        return if (pos + 1 < order.size) order[pos + 1] else C.INDEX_UNSET
+    }
+    override fun getPreviousIndex(index: Int): Int {
+        val pos = indexByItem.getOrNull(index) ?: return C.INDEX_UNSET
+        return if (pos - 1 >= 0) order[pos - 1] else C.INDEX_UNSET
+    }
+    override fun getLastIndex(): Int = if (order.isEmpty()) C.INDEX_UNSET else order.last()
+    override fun getFirstIndex(): Int = if (order.isEmpty()) C.INDEX_UNSET else order.first()
+    override fun cloneAndInsert(insertionIndex: Int, insertionCount: Int): ShuffleOrder =
+        ShuffleOrder.DefaultShuffleOrder(order.size + insertionCount)
+    override fun cloneAndRemove(indexFrom: Int, indexToExclusive: Int): ShuffleOrder =
+        ShuffleOrder.DefaultShuffleOrder((order.size - (indexToExclusive - indexFrom)).coerceAtLeast(0))
+    override fun cloneAndClear(): ShuffleOrder = ShuffleOrder.DefaultShuffleOrder(0)
 }
 internal fun LocalTrack.asMediaItem(): MediaItem = MediaItem.Builder().setMediaId(id).setUri(uri)
     .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)

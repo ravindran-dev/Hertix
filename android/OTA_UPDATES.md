@@ -10,6 +10,12 @@ Hertix checks the latest stable release in the existing `ravindran-dev/Hertix` r
 4. Also configure the public client settings `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. The release workflow fails before building if either is absent; without them, account and cloud-sync functionality is compiled out of the application configuration.
 5. Push a tag matching the version, such as `v1.0.21`. `.github/workflows/android-release.yml` builds and publishes a Hertix-named APK asset. The in-app checker reads the stable release API and selects the APK asset.
 
+## v1.0.24
+
+- Add true equal-power audio crossfade (configurable 1–12s, off by default) in Playback settings.
+- Preserve native Media3 gapless transitions when crossfade is disabled.
+- Automatically recover interrupted and queued downloads after app restart or device reboot while respecting user pause/cancel state and validating partial/output files.
+
 ## v1.0.22
 
 - Search lyrics using original-script and Tanglish YouTube Music queries, then check multiple closely matched videos instead of stopping at the first video without a lyrics tab.

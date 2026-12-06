@@ -56,10 +56,28 @@ object DownloadStore {
         context = ctx.applicationContext
         val stored = context.getSharedPreferences("ythub", Context.MODE_PRIVATE).getString("settings", null)
         _prefs.value = runCatching { gson.fromJson(stored, Preferences::class.java) }.getOrNull() ?: Preferences()
-        _items.value = runCatching {
+        val loaded = runCatching {
             gson.fromJson<List<DownloadItem>>(historyFile.readText(), object : TypeToken<List<DownloadItem>>() {}.type)
-        }.getOrNull()?.map { if (it.working || it.state == "Queued") it.copy(state = "Interrupted", line = "Tap resume to continue after restart") else it } ?: emptyList()
-        scope.launch { initializeEngine() }
+        }.getOrNull().orEmpty()
+        val recovered = DownloadRecoveryRules.recoverOnStartup(loaded)
+        _items.value = recovered
+        if (recovered != loaded) runCatching { persist() }
+        scheduleRecoveryIfNeeded()
+        scope.launch {
+            initializeEngine()
+            if (hasWork()) schedule()
+        }
+    }
+    internal suspend fun awaitEngineAndStartQueue() {
+        initializeEngine()
+        if (ready && hasWork()) schedule()
+    }
+    fun scheduleRecoveryIfNeeded() {
+        if (!::context.isInitialized) return
+        val itemsSnapshot = synchronized(lock) { _items.value }
+        val hasWork = DownloadRecoveryRules.hasRecoverableWork(itemsSnapshot)
+        val requireWifi = prefs.value.wifiOnly || (cloudWifiOnly && itemsSnapshot.any { it.cloudRecord != null && !it.terminal })
+        DownloadRecoveryJob.syncSchedule(context, hasWork, requireWifi)
     }
     fun share(url: String) { _sharedUrl.value = url }
     fun consumeShare() { _sharedUrl.value = "" }
@@ -67,6 +85,7 @@ object DownloadStore {
         _prefs.value = value.copy(concurrency = value.concurrency.coerceIn(1, 3), retries = value.retries.coerceIn(0, 10))
         context.getSharedPreferences("ythub", Context.MODE_PRIVATE).edit().putString("settings", gson.toJson(_prefs.value)).apply()
         schedule()
+        scheduleRecoveryIfNeeded()
     }
     private fun persist() {
         val temporary = File(context.filesDir, "downloads.json.tmp")
@@ -169,6 +188,7 @@ object DownloadStore {
             persist()
         }
         ensureService()
+        scheduleRecoveryIfNeeded()
         return id
     }
     private fun ensureService() {
@@ -184,7 +204,7 @@ object DownloadStore {
             val item=DownloadItem(id,MediaInfo("cloud://$objectId",record.get("display_name").asString),true,"original",cloudRecord=record.toString(),accountId=owner,playWhenReady=play,options=prefs.value)
             _items.value=_items.value.filterNot {it.id==id}+item;persist()
         }
-        ensureService();schedule();return id
+        ensureService();schedule();scheduleRecoveryIfNeeded();return id
     }
     var cloudExternalStorage: Boolean
         get()=context.getSharedPreferences("cloud-download-prefs",0).getBoolean("externalStorage",false)
@@ -225,6 +245,10 @@ object DownloadStore {
             for (item in _items.value.asReversed()) {
                 if (active.size >= prefs.value.concurrency) break
                 if (item.state != "Queued" || item.id in active) continue
+                if (prefs.value.wifiOnly && !isUnmeteredNetwork()) {
+                    scheduleRecoveryIfNeeded()
+                    continue
+                }
                 if(item.cloudRecord!=null && item.retryAfter>System.currentTimeMillis()) {scope.launch {delay((item.retryAfter-System.currentTimeMillis()).coerceAtLeast(1));schedule()};continue}
                 if(item.cloudRecord!=null && (!cloudNetworkAllowed() || _items.value.count {it.id in active && it.cloudRecord!=null}>=cloudConcurrency)) {
                     scope.launch {delay(15000);schedule()};continue
@@ -259,14 +283,20 @@ object DownloadStore {
             }
         }
     }
+    private fun isUnmeteredNetwork(): Boolean {
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        return manager.getNetworkCapabilities(manager.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+    }
     fun hasWork(): Boolean = synchronized(lock) { active.isNotEmpty() || _items.value.any { it.state == "Queued" } }
     fun pause(id: String) {
         change(id) { if (it.terminal || it.state == "Paused") it else it.copy(state = "Paused", line = "Paused · resume to continue") }
         scope.launch { YoutubeDL.getInstance().destroyProcessById(id) }
+        scheduleRecoveryIfNeeded()
     }
     fun cancel(id: String) {
         change(id) { if (it.terminal) it else it.copy(state = "Cancelled", line = "Download cancelled") }
         scope.launch { YoutubeDL.getInstance().destroyProcessById(id) }
+        scheduleRecoveryIfNeeded()
     }
     fun resume(id: String) {
         synchronized(lock) { require(id !in active) { "The previous worker is stopping. Try again in a moment." } }
@@ -278,12 +308,14 @@ object DownloadStore {
             } else it
         }
         ensureService()
+        scheduleRecoveryIfNeeded()
     }
     fun remove(id: String) {
         synchronized(lock) {
             require(id !in active) { "Stop this download before removing it." }
             _items.value = _items.value.filterNot { it.id == id }; persist()
         }
+        scheduleRecoveryIfNeeded()
     }
     fun deleteLocalCopy(id: String) {
         val item = synchronized(lock) {
@@ -330,6 +362,7 @@ object DownloadStore {
         val directory = File(workRoot, item.id).apply { mkdirs() }
         try {
             checkRunning(item.id)
+            DownloadRecoveryRules.preparePartialDirectory(directory)
             val allSources = if (item.media.playlist) item.media.entries else listOf(item.media)
             check(allSources.isNotEmpty()) { "This playlist has no downloadable items." }
             val alreadySaved = directory.listFiles().orEmpty().filter { it.isFile && it.length() > 0 }.map { it.name }
@@ -403,6 +436,10 @@ object DownloadStore {
                     }
                 } catch (e: Exception) {
                     checkRunning(item.id)
+                    val msg = e.message.orEmpty()
+                    if (msg.contains("416") || msg.contains("Range", ignoreCase = true) || msg.contains("unable to resume", ignoreCase = true)) {
+                        DownloadRecoveryRules.clearCorruptPartials(directory)
+                    }
                     if (!item.media.playlist) throw e
                     failedIds += entryKey
                 }
@@ -419,7 +456,7 @@ object DownloadStore {
             val completed = if (item.media.playlist) latest.completedEntryIds.orEmpty().size else if (pendingSources.isNotEmpty()) 1 else 0
             val failures = if (item.media.playlist) latest.failedEntryIds.orEmpty().size else 0
             checkRunning(item.id)
-            val files = directory.listFiles()?.filter { it.extension.lowercase() in listOf("mp3", "mp4", "mkv", "webm", "m4a") && it.length() > 0 }?.sortedBy { it.name } ?: emptyList()
+            val files = directory.listFiles()?.filter { DownloadRecoveryRules.validateOutputFile(it) }?.sortedBy { it.name } ?: emptyList()
             check(files.isNotEmpty()) { "No media was downloaded. Retry or update the engine in Settings." }
             var zipUri = ""
             if (item.media.playlist && item.options.autoZip) {
@@ -456,6 +493,7 @@ object DownloadStore {
                 line = "$completed downloaded${if (failures > 0) " · $failures failed" else " · saved to ${item.options.folderName}"}",
                 error = if (failures > 0) "$failures playlist tracks failed. Retry failed tracks to download only the unfinished items." else "") }
             if (failures == 0) { directory.deleteRecursively(); DownloadService.notifyFinished(context, current(item.id)) }
+            scheduleRecoveryIfNeeded()
             if (item.audio && (MusicRepository.state.value.settings.autoAdd || MusicRepository.state.value.settings.autoPlayDownload || item.createsLibraryPlaylist(MusicRepository.state.value.settings.downloadPlaylists))) {
                     MusicRepository.rescan(MusicRepository.state.value.settings.autoPlayDownload)
                     if (MusicRepository.state.value.settings.autoPlayDownload) withContext(Dispatchers.Main) {
@@ -465,6 +503,7 @@ object DownloadStore {
             }
         } catch (e: Exception) {
             change(item.id) { if (it.state in listOf("Paused", "Cancelled")) it else it.copy(state = "Failed", error = e.message?.takeLast(1600) ?: "Download failed", line = "Tap retry to continue") }
+            scheduleRecoveryIfNeeded()
         }
     }
     private fun safeName(name: String) = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(100).ifBlank { "Hertix playlist" }

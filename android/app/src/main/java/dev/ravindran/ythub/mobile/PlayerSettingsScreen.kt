@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 @Composable internal fun PlayerSettingsScreen(onStorage: () -> Unit = {}, audioOnly: Boolean = false) {
     val state by MusicRepository.state.collectAsStateWithLifecycle()
@@ -33,7 +34,24 @@ import kotlinx.coroutines.withContext
                 MusicChoice("Speed", "${prefs.speed}x", listOf("0.5", "0.75", "1.0", "1.25", "1.5", "1.75", "2.0"), { value -> change { it.copy(speed = value.toFloat()) } })
                 MusicChoice("Skip forward", "${prefs.skipForward}s", listOf("5", "10", "15", "30", "60"), { value -> change { it.copy(skipForward = value.toInt()) } })
                 MusicChoice("Skip backward", "${prefs.skipBackward}s", listOf("5", "10", "15", "30", "60"), { value -> change { it.copy(skipBackward = value.toInt()) } })
-                Text("Gapless transitions depend on the decoder and file metadata.", style = MaterialTheme.typography.bodySmall)
+                MusicToggle("Crossfade", prefs.crossfadeSeconds > 0) { enabled ->
+                    change { it.copy(crossfadeSeconds = if (enabled) it.crossfadeSeconds.takeIf { s -> s > 0 } ?: 5 else 0) }
+                }
+                if (prefs.crossfadeSeconds > 0) {
+                    Text("Crossfade duration · ${prefs.crossfadeSeconds}s", style = MaterialTheme.typography.labelMedium)
+                    Slider(
+                        value = prefs.crossfadeSeconds.toFloat().coerceIn(1f, 12f),
+                        onValueChange = { value -> change { it.copy(crossfadeSeconds = value.roundToInt().coerceIn(1, 12)) } },
+                        valueRange = 1f..12f,
+                        steps = 10,
+                        modifier = Modifier.semantics { contentDescription = "Crossfade duration" }
+                    )
+                }
+                Text(
+                    if (prefs.crossfadeSeconds > 0) "Tracks overlap for ${prefs.crossfadeSeconds}s. Gapless playback is active when crossfade is off."
+                    else "Gapless playback is active when supported by the audio format and decoder.",
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
         MusicSettingsSection("Audio Effects", "Equalizer and bass boost", audioOnly) {
@@ -50,7 +68,7 @@ import kotlinx.coroutines.withContext
             }
             Text("Bass boost${if (!playback.bassAvailable) " · unavailable on this device or route" else ""}")
             Slider(value = prefs.bass.toFloat(), onValueChange = { value -> change { it.copy(bass = value.toInt()) } }, valueRange = 0f..1000f, enabled = playback.bassAvailable, modifier = Modifier.semantics { contentDescription = "Bass boost strength" })
-            Text("Crossfade, spatial effects and loudness normalization are unavailable. Audio routing follows Android’s media output controls.", style = MaterialTheme.typography.bodySmall)
+            Text("Spatial effects and loudness normalization are unavailable. Audio routing follows Android’s media output controls.", style = MaterialTheme.typography.bodySmall)
         }
         if (!audioOnly) {
             MusicSettingsSection("Queue and Playlists", "Next-track behavior and downloaded playlists") {
