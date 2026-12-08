@@ -1,5 +1,6 @@
 """mpv JSON IPC audio engine with request_id tracking and EQ/bass filters."""
 
+import itertools
 import json
 import os
 import pathlib
@@ -23,9 +24,13 @@ class MpvIPC:
     REQ_DUR = 2
     REQ_PAU = 3
     REQ_VOL = 4
+    _serial = itertools.count()
 
-    def __init__(self):
-        self._sock_path = f"/tmp/hertix-mpv-{os.getpid()}.sock"
+    def __init__(self, args=()):
+        # The runtime dir is private to the user; /tmp is shared.
+        base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+        self._sock_path = f"{base}/hertix-mpv-{os.getpid()}-{next(self._serial)}.sock"
+        self._args      = list(args)
         self._proc      = None
         self._sock      = None
         self._wlock     = threading.Lock()
@@ -53,6 +58,7 @@ class MpvIPC:
             f"--input-ipc-server={self._sock_path}",
             f"--volume={self.volume}",
             f"--speed={speed}",
+            *self._args,
         ]
         extra = os.environ.get("HERTIX_MPV_ARGS", "").strip()
         if extra:

@@ -1,5 +1,7 @@
-"""Hertix TUI package — Neon Pink / Muted Purple terminal music player."""
+"""Hertix TUI: terminal music player, companion to the Hertix Android app."""
 
-from .app import HertixTUI, main
+__version__ = "1.1.0"
+
+from .app import HertixTUI, main  # noqa: E402
 
 __all__ = ["HertixTUI", "main"]

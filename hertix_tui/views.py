@@ -22,6 +22,7 @@ from .data import (
     fmt_ms,
     parse_lrc,
 )
+from .theme import theme_names
 from .theme import (
     CP_ERR,
     CP_FAV,
@@ -55,8 +56,12 @@ SETTINGS_ROWS = [
     ("Signed in as",                    "__acct_email__",   "info"),
     ("Auth provider",                   "__acct_provider__","info"),
     ("Cloud sync",                      "__acct_cloud__",   "info"),
-    ("Sync cloud library",              "__cloud_sync__",   "action"),
+    ("Sync from cloud (add to this PC)", "__cloud_sync__",  "action"),
+    ("Back up favorites & playlists",   "__cloud_backup__", "action"),
     ("Sign out / Switch account",       "__sign_out__",     "action"),
+    ("",                                None,               "sep"),
+    ("Appearance",                      None,               "section"),
+    ("Theme",                           "theme",            "choice"),
     ("",                                None,               "sep"),
     ("Playback",                        None,               "section"),
     ("Speed",                           "speed",            "choice"),
@@ -65,6 +70,8 @@ SETTINGS_ROWS = [
     ("Auto-next track",                 "autoNext",         "bool"),
     ("Remember playback position",      "rememberPosition", "bool"),
     ("Restore last track on launch",    "restoreTrack",     "bool"),
+    ("Crossfade",                       "crossfade",        "choice"),
+    ("Find lyrics online (LRCLIB)",     "onlineLyrics",     "bool"),
     ("",                                None,               "sep"),
     ("Audio Effects (mpv)",             None,               "section"),
     ("Equalizer",                       "equalizer",        "bool"),
@@ -90,6 +97,8 @@ SETTINGS_ROWS = [
     ("Rescan existing folders",         "__rescan__",       "action"),
     ("Remove unavailable entries",      "__prune__",        "action"),
     ("Clear play history",              "__clear_hist__",   "action"),
+    ("Save library backup",             "__backup__",       "action"),
+    ("Restore backup (phone or PC)",    "__restore__",      "action"),
     ("Total tracks",                    "__total__",        "info"),
     ("Total library size",              "__bytes__",        "info"),
     ("Playlists / Favorites",           "__pl_fav__",       "info"),
@@ -563,6 +572,8 @@ def draw_settings_view(scr, y: int, x: int, h: int, w: int, app):
                 val = "Best" if q == "best" else f"{q}p"
             elif key == "dlConcurrency":
                 val = f"{s.get('dlConcurrency', 2)} worker(s)"
+            elif key == "crossfade":
+                val = _crossfade_label(s)
             else:
                 val = str(s.get(key, ""))
             attr = C(CP_WHITE)
@@ -599,6 +610,14 @@ def draw_settings_view(scr, y: int, x: int, h: int, w: int, app):
 
 # ═══════════════════════════════════════════════════════════════ Overlays ══
 
+CROSSFADE_OPTS = ["Off", "2s", "3s", "4s", "6s", "8s", "12s"]
+
+
+def _crossfade_label(settings: dict) -> str:
+    seconds = int(settings.get("crossfade", 0))
+    return f"{seconds}s" if seconds else "Off"
+
+
 def choice_spec(app, ov: str):
     return {
         "speed":        ("Playback Speed",       SPEEDS, str(float(app.settings.get("speed", 1.0)))),
@@ -611,6 +630,8 @@ def choice_spec(app, ov: str):
         "audio_qual":   ("Audio Quality (kbps)", AUDIO_QUALITIES, str(app.settings.get("audioQuality", "320"))),
         "video_qual":   ("Video Quality",        VIDEO_QUALITIES, str(app.settings.get("videoQuality", "720"))),
         "dl_conc":      ("Max Concurrent DLs",   ["1", "2", "3"], str(app.settings.get("dlConcurrency", 2))),
+        "theme":        ("Theme (auto follows Dmon)", theme_names(), str(app.settings.get("theme", "auto"))),
+        "crossfade":    ("Crossfade",            CROSSFADE_OPTS, _crossfade_label(app.settings)),
     }[ov]
 
 
@@ -635,7 +656,7 @@ def draw_overlay(scr, h: int, w: int, app):
     elif ov == "lyrics":        _ov_lyrics(scr, h, w, app)
     elif ov == "track_info":    _ov_track_info(scr, h, w, app)
     elif ov in ("speed", "skip_fwd", "skip_bwd", "sort", "eq_preset", "bass",
-                "audio_fmt", "audio_qual", "video_qual", "dl_conc"):
+                "audio_fmt", "audio_qual", "video_qual", "dl_conc", "theme", "crossfade"):
         _ov_choice(scr, h, w, app)
     elif ov == "playlist_pick": _ov_playlist_pick(scr, h, w, app)
     elif ov == "track_actions": _ov_track_actions(scr, h, w, app)
@@ -737,7 +758,8 @@ def _ov_help(scr, h, w, app):
     HELP = [
         ("NAVIGATION", ""),
         ("Tab / Shift+Tab / 1-5", "Switch tabs (Home/Downloads/Library/Queue/Settings)"),
-        ("Up / Down",             "Navigate list / Quick Access"),
+        ("Up / Down or k / j",    "Navigate list / Quick Access"),
+        ("PgUp / PgDn / g / G",   "Page up / down / first / last"),
         ("Enter",                 "Play track / Open folder or playlist"),
         ("Backspace / Left",      "Go back / clear search"),
         ("", ""),
@@ -753,7 +775,8 @@ def _ov_help(scr, h, w, app):
         ("n / p",   "Next / Previous (p restarts if > 3s)"),
         ("> / <",   "Skip forward / backward"),
         ("s / r",   "Toggle shuffle / Cycle repeat (Off -> One -> All)"),
-        ("+ / -",   "Volume up / down"),
+        ("+ / - / m", "Volume up / down / mute"),
+        ("Media keys", "Play, pause, next, previous (also playerctl)"),
         ("", ""),
         ("LIBRARY & PLAYLISTS", ""),
         ("a",       "Add local file, folder, or .zip archive (Tab completes)"),
@@ -765,6 +788,8 @@ def _ov_help(scr, h, w, app):
         ("", ""),
         ("EXTRAS & QUEUE", ""),
         ("l / L",   "Lyrics viewer / Attach .lrc file"),
+        ("r (in lyrics)", "Search the lyrics online again"),
+        ("t",       "Next theme"),
         ("i / T",   "Track info / Sleep timer"),
         ("U / D / c", "Move queue item up / down / Clear queue"),
         ("q / ?",   "Quit / Toggle help"),
@@ -812,14 +837,15 @@ def _ov_lyrics(scr, h, w, app):
     t = app.current_track()
     bh = min(h - 2, 26)
     bw = min(w - 4, 74)
-    iy, ix, iw, ih = _modal_box(scr, h, w, bh, bw, "Lyrics ([L] attach .lrc, [Esc] close)")
+    iy, ix, iw, ih = _modal_box(scr, h, w, bh, bw, "Lyrics ([r] find online, [L] attach, [Esc] close)")
     if not t:
         safe_addstr(scr, iy, ix, "Nothing playing.", C(CP_GRAY))
         return
     raw = t.get("lyrics", "")
     if not raw:
-        safe_addstr(scr, iy, ix, "No lyrics found.", C(CP_WHITE))
-        safe_addstr(scr, iy + 1, ix, "Press [L] to attach a .lrc or .txt file.", C(CP_GRAY))
+        searching = app.lyrics.busy(t["id"])
+        safe_addstr(scr, iy, ix, "Searching online..." if searching else "No lyrics found.", C(CP_WHITE))
+        safe_addstr(scr, iy + 1, ix, "[r] search online   [L] attach a .lrc or .txt file", C(CP_GRAY))
         return
     parsed = parse_lrc(raw)
     if parsed:
@@ -907,6 +933,7 @@ def _ov_track_actions(scr, h, w, app):
         ("Track information",                    False),
         ("Attach .lrc lyrics",                   False),
         ("Remove from library (keep file)",      True),
+        ("Upload to my cloud",                   False),
     ]
     bh = min(len(opts) + 3, h - 2)
     bw = min(46, w - 4)

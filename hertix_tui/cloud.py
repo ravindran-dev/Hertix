@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
-from hertix_tui.data import DATA_DIR, load_library, make_track, merge_tracks, save_library
+from hertix_tui.data import DATA_DIR, load_library, save_library
 
 HERTIX_DIR = pathlib.Path(__file__).resolve().parent.parent
 SESSION_FILE = DATA_DIR / "session.json"
@@ -467,59 +467,18 @@ def interactive_login() -> dict | None:
 
 
 def sync_cloud_songs(sess: dict) -> int:
-    """Download any ready cloud_objects not yet cached locally and merge into library."""
-    url, key = get_config()
-    token = sess.get("access_token")
-    if not url or not key or not token:
+    """Bring cloud songs, favourites and playlists into the library at startup."""
+    from . import cloudsync
+
+    if not all(get_config()) or not sess.get("access_token"):
         return 0
     try:
-        objs = _req(
-            f"{url}/rest/v1/cloud_objects?select=*&status=eq.ready&order=id",
-            key,
-            "GET",
-            token=token,
-        )
+        remote = cloudsync.fetch_remote(sess)
+        tracks, attached = cloudsync.download_objects(sess)
+        lib = load_library()
+        summary = cloudsync.apply_remote(lib, remote, tracks, attached)
+        save_library(lib)
+        return summary["songs"]
     except Exception as e:
         print(f"Cloud sync skipped: {e}")
         return 0
-    if not isinstance(objs, list) or not objs:
-        return 0
-
-    CLOUD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    new_tracks = []
-    for obj in objs:
-        oid = obj.get("id") or ""
-        name = os.path.basename(obj.get("display_name") or obj.get("object_path") or f"{oid}.mp3")
-        safe = "".join(c if c.isalnum() or c in "._- " else "_" for c in name)
-        dest = CLOUD_CACHE_DIR / f"{oid}_{safe}"
-        if not dest.exists():
-            obj_path = urllib.parse.quote(obj.get("object_path") or "", safe="/")
-            try:
-                signed = _req(
-                    f"{url}/storage/v1/object/sign/music-private/{obj_path}",
-                    key,
-                    "POST",
-                    {"expiresIn": 3600},
-                    token=token,
-                )
-                signed_url = signed.get("signedURL") or signed.get("signedUrl")
-                if not signed_url:
-                    continue
-                if signed_url.startswith("/"):
-                    signed_url = f"{url}/storage/v1{signed_url}"
-                req = urllib.request.Request(signed_url)
-                with urllib.request.urlopen(req, timeout=60) as r:
-                    tmp = dest.with_suffix(".part")
-                    tmp.write_bytes(r.read())
-                    tmp.replace(dest)
-            except Exception:
-                continue
-        if dest.exists():
-            new_tracks.append(make_track(str(dest)))
-
-    if new_tracks:
-        lib = load_library()
-        added = merge_tracks(lib, new_tracks)
-        save_library(lib)
-        return added
-    return 0

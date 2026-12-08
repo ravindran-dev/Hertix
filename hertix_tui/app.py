@@ -2,6 +2,7 @@
 
 import curses
 import glob
+import json
 import os
 import pathlib
 import random
@@ -12,7 +13,9 @@ import threading
 import time
 import uuid
 
+from . import backup, theme
 from .artwork import ArtworkManager
+from .crossfade import LEAD, Crossfade, effective_fade
 from .data import (
     AUDIO_FORMATS,
     AUDIO_QUALITIES,
@@ -44,11 +47,13 @@ from .downloader import (
     search_youtube,
 )
 from .header import draw_header
+from .lyrics import LyricsFetcher
+from .mpris import Mpris
 from .now_playing import draw_now_playing
 from .player import MpvIPC
 from .player_bar import draw_player_bar
 from .sidebar import QUICK_ACCESS_ITEMS, draw_sidebar
-from .theme import CP_GRAY, CP_SEARCH, C, init_colors, safe_addstr
+from .theme import CP_GRAY, CP_SEARCH, C, safe_addstr
 from .views import (
     SETTINGS_ROWS,
     choice_spec,
@@ -106,6 +111,17 @@ class HertixTUI:
         self._last_tick   = time.time()
         self._last_save   = time.time()
         self._initial_paths = initial_paths or []
+
+        self.lyrics       = LyricsFetcher()
+        self.mpris        = Mpris()
+        self._mpv_args    = []
+        self._fade        = None
+        self._shuffled    = set()    # songs already heard in this shuffle round
+        self._back        = []       # for "previous" while shuffling
+        self._muted_from  = None
+        self._theme_stamp = None
+        self._cloud_busy  = False
+        self._cloud_done  = []
 
     # ── library properties ────────────────────────────────────────────────
 
@@ -207,6 +223,7 @@ class HertixTUI:
     # ── playback controls ─────────────────────────────────────────────────
 
     def _play_index(self, idx: int, seek_ms: int = 0, paused: bool = False):
+        self._cancel_fade()
         q = self.queue
         if not q or not (0 <= idx < len(q)):
             return
@@ -221,6 +238,7 @@ class HertixTUI:
                 save_library(self.lib)
                 return
             track["available"] = True
+            self._want_lyrics(track)
             self.mpv.load(track["path"], start_secs=seek_ms / 1000.0, paused=paused)
             self.mpv.set_speed(float(self.settings.get("speed", 1.0)))
             self._apply_audio_effects()
@@ -238,32 +256,132 @@ class HertixTUI:
         self.lib["queue"] = [t["id"] for t in avail]
         self._play_index(idx)
 
-    def _next(self, direction: int = 1):
-        q = self.queue
+    def _upcoming(self, auto: bool):
+        """Queue index that follows the current one, or None to stop.
+        `auto` is the end of a song; a key press always moves on."""
+        q, idx, repeat = self.queue, self.qi, self.lib["repeat"]
         if not q:
+            return None
+        if auto and repeat == REPEAT_ONE:
+            return idx
+        if self.lib["shuffle"] and len(q) > 1:
+            current = q[idx] if idx < len(q) else None
+            self._shuffled.add(current)
+            choices = [i for i, tid in enumerate(q) if tid not in self._shuffled]
+            if not choices:
+                # Every song heard once: start a new round if repeating.
+                self._shuffled = {current}
+                if auto and repeat != REPEAT_ALL:
+                    return None
+                choices = [i for i in range(len(q)) if i != idx]
+            return random.choice(choices)
+        if idx + 1 < len(q):
+            return idx + 1
+        return 0 if repeat == REPEAT_ALL or not auto and repeat == REPEAT_ONE else None
+
+    def _next(self, direction: int = 1):
+        if not self.queue:
             return
-        idx  = self.qi
-        rep  = self.lib["repeat"]
-        shuf = self.lib["shuffle"]
-        if rep == REPEAT_ONE:
-            self._play_index(idx)
+        if direction > 0:
+            new = self._upcoming(auto=False)
+            if new is not None:
+                self._back = self._back[-199:] + [self.qi]
+                self._play_index(new)
             return
-        if shuf and direction > 0 and len(q) > 1:
-            choices = [i for i in range(len(q)) if i != idx]
-            self._play_index(random.choice(choices))
-            return
-        new = idx + direction
-        if rep == REPEAT_ALL:
-            new = new % len(q)
+        if self.lib["shuffle"] and self._back:
+            new = self._back.pop()
+        elif self.lib["repeat"] == REPEAT_ALL:
+            new = (self.qi - 1) % len(self.queue)
         else:
-            new = max(0, min(new, len(q) - 1))
-        self._play_index(new)
+            new = self.qi - 1
+        self._play_index(max(0, min(new, len(self.queue) - 1)))
 
     def _previous(self):
         if self.mpv.position > 3.0:
-            self.mpv.seek_absolute(0.0)
+            self._seek_to(0.0)
         else:
             self._next(-1)
+
+    def _seek_to(self, seconds: float):
+        self._cancel_fade()
+        self.mpv.seek_absolute(max(0.0, seconds))
+
+    def _seek_by(self, delta: float):
+        self._cancel_fade()
+        self.mpv.seek_relative(delta)
+
+    def _skip(self, forward: bool):
+        sec = float(self.settings.get("skipForward" if forward else "skipBackward", 10))
+        self._seek_by(sec if forward else -sec)
+        self._status(f"{'Forward +' if forward else 'Rewind -'}{int(sec)}s")
+
+    def _set_volume(self, volume: int):
+        self.lib["volume"] = max(0, min(100, int(volume)))
+        if not self._fade:
+            self.mpv.set_volume(self.lib["volume"])
+
+    # ── crossfade ─────────────────────────────────────────────────────────
+
+    def _new_engine(self, volume: int) -> MpvIPC:
+        engine = MpvIPC(self._mpv_args)
+        engine.start(volume=volume, speed=float(self.settings.get("speed", 1.0)))
+        return engine
+
+    def _retire(self, engine: MpvIPC):
+        threading.Thread(target=engine.stop, daemon=True).start()
+
+    def _cancel_fade(self):
+        if self._fade:
+            self._retire(self._fade.incoming)
+            self._fade = None
+            self.mpv.set_volume(self.lib["volume"])
+
+    def _maybe_start_fade(self):
+        wanted = int(self.settings.get("crossfade", 0))
+        mpv = self.mpv
+        if (self._fade or not wanted or mpv.paused or mpv.idle or mpv.duration <= 0
+                or not self.settings.get("autoNext", True)
+                or self.lib.get("sleepMode") == "End of track"):
+            return
+        remaining = (mpv.duration - mpv.position) / max(0.5, float(self.settings.get("speed", 1.0)))
+        if remaining > wanted + LEAD:
+            return
+        if self.lib.get("sleepMode") == "End of playlist" and self.qi >= len(self.queue) - 1:
+            return
+        index = self._upcoming(auto=True)
+        track = self.track_by_id(self.queue[index]) if index is not None else None
+        if not track or not pathlib.Path(track["path"]).exists():
+            return
+        seconds = effective_fade(wanted, mpv.duration, (track.get("durationMs") or 0) / 1000.0)
+        if not seconds or remaining > seconds + LEAD:
+            return
+        incoming = self._new_engine(0)
+        incoming.load(track["path"])
+        incoming.set_audio_filters(bool(self.settings.get("equalizer", False)),
+                                   str(self.settings.get("preset", "Flat")),
+                                   int(self.settings.get("bass", 0)))
+        self._fade = Crossfade(incoming, index, min(seconds, max(0.1, remaining)))
+
+    def _step_fade(self, finish: bool = False):
+        fade = self._fade
+        if not fade:
+            return
+        if fade.incoming.paused != self.mpv.paused:
+            fade.incoming.set_pause(self.mpv.paused)
+        done = fade.step(self.mpv, self.lib["volume"], self.mpv.paused)
+        if done or finish:
+            outgoing, self.mpv = self.mpv, fade.incoming
+            self._fade = None
+            self._retire(outgoing)
+            self.mpv.set_volume(self.lib["volume"])
+            self._back = self._back[-199:] + [self.qi]
+            self.lib["queueIndex"] = fade.index
+            self._heard_ms, self._counted_id = 0.0, ""
+            track = self.current_track()
+            if track:
+                self._want_lyrics(track)
+                self._status(f"Playing: {track['title']}")
+            save_library(self.lib)
 
     def _handle_mpv_events(self):
         while not self.mpv.events.empty():
@@ -272,6 +390,9 @@ class HertixTUI:
                 self._status(f"Playback error: {payload}")
                 continue
             if kind == "eof" and payload == self.mpv._load_gen:
+                if self._fade:
+                    self._step_fade(finish=True)
+                    return
                 self._on_track_ended()
 
     def _handle_download_events(self):
@@ -333,11 +454,7 @@ class HertixTUI:
             self.mpv.set_pause(True)
             return
 
-        if rep == REPEAT_ONE:
-            self._play_index(idx)
-            return
-
-        if sm == "End of playlist" and idx >= len(q) - 1:
+        if sm == "End of playlist" and idx >= len(q) - 1 and rep != REPEAT_ONE:
             self.lib["sleepMode"]     = "Off"
             self.lib["sleepDeadline"] = 0.0
             self.mpv.set_pause(True)
@@ -345,15 +462,11 @@ class HertixTUI:
             self._status("Sleep timer: stopped at end of playlist")
             return
 
-        if self.lib["shuffle"] and len(q) > 1:
-            choices = [i for i in range(len(q)) if i != idx]
-            self._play_index(random.choice(choices))
-            return
-
-        if idx + 1 < len(q):
-            self._play_index(idx + 1)
-        elif rep == REPEAT_ALL and q:
-            self._play_index(0)
+        index = self._upcoming(auto=True)
+        if index is not None:
+            if index != idx:
+                self._back = self._back[-199:] + [idx]
+            self._play_index(index)
 
     def _enqueue(self, ids: list, next_up: bool = False):
         q = list(self.queue)
@@ -396,6 +509,8 @@ class HertixTUI:
         self._status(msg)
 
     def _remove_track(self, tid: str):
+        before = sum(1 for i in self.queue[:self.qi] if i == tid)
+        self.lib["queueIndex"] = max(0, self.qi - before)
         self.lib["tracks"]    = [t for t in self.tracks    if t["id"] != tid]
         self.lib["queue"]     = [i for i in self.queue     if i != tid]
         self.lib["favorites"] = [i for i in self.favorites if i != tid]
@@ -508,6 +623,167 @@ class HertixTUI:
             if t:
                 return [t["id"]]
         return []
+
+    # ── lyrics, themes, media keys ────────────────────────────────────────
+
+    def _want_lyrics(self, track: dict, force: bool = False):
+        if force or (not track.get("lyrics") and self.settings.get("onlineLyrics", True)):
+            if self.lyrics.request(track, force=force) and force:
+                self._status("Searching lyrics online...")
+
+    def _handle_lyrics_events(self):
+        while not self.lyrics.events.empty():
+            tid, text, error, asked = self.lyrics.events.get_nowait()
+            track = self.track_by_id(tid)
+            if text and track:
+                track["lyrics"] = text
+                save_library(self.lib)
+                if asked:
+                    self._status("Lyrics found")
+            elif asked:
+                self._status(error or "No matching lyrics found")
+
+    def _apply_theme(self):
+        name = str(self.settings.get("theme", "auto"))
+        stamp = theme.stamp(name)
+        if stamp != self._theme_stamp:
+            self._theme_stamp = stamp
+            theme.init_colors(name, self.scr)
+
+    def _cycle_theme(self):
+        names = theme.theme_names()
+        current = self.settings.get("theme", "auto")
+        name = names[(names.index(current) + 1) % len(names)] if current in names else "auto"
+        self.settings["theme"] = name
+        save_library(self.lib)
+        self._apply_theme()
+        self._status(f"Theme: {name}")
+
+    def _handle_media_keys(self):
+        while not self.mpris.commands.empty():
+            command, value = self.mpris.commands.get_nowait()
+            has = self.current_track() is not None
+            if command == "quit":
+                self._quit = True
+            elif command == "next":
+                self._next(1)
+            elif command == "previous":
+                self._previous()
+            elif command in ("playpause", "play", "pause") and has:
+                if command == "playpause":
+                    self.mpv.toggle_pause()
+                else:
+                    self.mpv.set_pause(command == "pause")
+            elif command == "stop" and has:
+                self.mpv.set_pause(True)
+                self._seek_to(0.0)
+            elif command == "seek" and has:
+                self._seek_by(value)
+            elif command == "position" and has:
+                self._seek_to(value)
+            elif command == "volume":
+                self._set_volume(round(value * 100))
+            elif command == "shuffle":
+                self.lib["shuffle"] = value
+            elif command == "repeat":
+                self.lib["repeat"] = value
+            elif command == "rate":
+                self.settings["speed"] = value
+                self.mpv.set_speed(value)
+            self._publish()
+
+    def _publish(self):
+        if not self.mpris.available:
+            return
+        track = self.current_track()
+        art = self.artwork.get_artwork_path(track) if track else None
+        self.mpris.update(
+            status="Stopped" if not track else "Paused" if self.mpv.paused or self.mpv.idle else "Playing",
+            track=track, position=self.mpv.position,
+            duration=self.mpv.duration or ((track or {}).get("durationMs", 0) / 1000.0),
+            volume=self.lib.get("volume", 80) / 100.0, repeat=self.lib["repeat"],
+            shuffle=bool(self.lib["shuffle"]), rate=float(self.settings.get("speed", 1.0)),
+            art=pathlib.Path(art).resolve().as_uri() if art else "")
+
+    # ── cloud (network on a worker thread, library edits on this one) ─────
+
+    def _cloud_task(self, label: str, work, done):
+        if self._cloud_busy:
+            self._status("A cloud task is already running")
+            return
+        from . import cloud
+        self._cloud_busy = True
+        self._status(label, dur=60.0)
+
+        def run():
+            try:
+                sess = cloud.ensure_valid_session()
+                if not sess:
+                    raise RuntimeError("Not signed in. Run 'hertix login' first")
+                result = work(sess)
+                self._cloud_done.append(lambda: self._status(done(result), dur=6.0))
+            except Exception as e:
+                message = f"Cloud: {str(e)[:80]}"
+                self._cloud_done.append(lambda: self._status(message, dur=6.0))
+            finally:
+                self._cloud_busy = False
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _cloud_pull(self):
+        from . import cloudsync
+
+        def work(sess):
+            remote = cloudsync.fetch_remote(sess)
+            return (remote, *cloudsync.download_objects(sess))
+
+        def done(result):
+            summary = cloudsync.apply_remote(self.lib, *result)
+            save_library(self.lib)
+            return ("Synced: +{songs} songs, +{favorites} favorites, "
+                    "{playlists} playlists updated").format(**summary)
+
+        self._cloud_task("Syncing from cloud...", work, done)
+
+    def _cloud_backup(self):
+        from . import cloudsync
+        snapshot = json.loads(json.dumps(self.lib))
+
+        def work(sess):
+            remote = cloudsync.fetch_remote(sess)
+            plan = cloudsync.plan_backup(snapshot, remote, sess["user"]["id"])
+            return cloudsync.push(sess, plan)
+
+        self._cloud_task("Backing up favorites and playlists...", work,
+                         lambda r: f"Cloud backup: {r['applied']} added, {r['skipped']} left as they were")
+
+    def _cloud_upload(self, track: dict):
+        from . import cloudsync
+        song = dict(track)
+        self._cloud_task(f"Uploading {song['title'][:30]}...",
+                         lambda sess: cloudsync.upload_track(sess, song), lambda message: message)
+
+    def _save_backup(self):
+        path = self._prompt("Save library backup to", initial="~/hertix-library.json", path_complete=True)
+        if not path:
+            return
+        try:
+            self._status(f"Saved {backup.save_backup(self.lib, path)} (audio files not included)")
+        except (OSError, ValueError) as e:
+            self._status(f"Backup failed: {e}")
+
+    def _restore_backup(self):
+        path = self._prompt("Restore from backup (phone or PC .json)", initial="~/", path_complete=True)
+        if not path:
+            return
+        try:
+            result = backup.restore_library(self.lib, backup.read_backup(path))
+        except (OSError, ValueError, TypeError, AttributeError) as e:
+            self._status(f"Restore failed: {e}")
+            return
+        save_library(self.lib)
+        self._status("Restored {playlists} playlists, {favorites} favorites; "
+                     "{matched} songs matched, {missing} not on this PC".format(**result), dur=8.0)
 
     # ── YouTube search & URL workflows ────────────────────────────────────
 
@@ -700,6 +976,18 @@ class HertixTUI:
             curses.curs_set(0)
 
     def _handle_key(self, key):
+        if key == curses.KEY_MOUSE:
+            # The wheel moves the cursor in whatever list is on screen.
+            try:
+                state = curses.getmouse()[4]
+            except curses.error:
+                return
+            if state & curses.BUTTON4_PRESSED:
+                key = curses.KEY_UP
+            elif state & getattr(curses, "BUTTON5_PRESSED", 0x200000):
+                key = curses.KEY_DOWN
+            else:
+                return
         if self.search_mode:
             self._key_search(key)
         elif self.overlay:
@@ -730,6 +1018,9 @@ class HertixTUI:
         ESC   = key == 27
         ENTER = key in (10, 13, curses.KEY_ENTER)
         ov    = self.overlay
+
+        if key == ord("k"): UP = True
+        if key == ord("j"): DOWN = True
 
         if ESC or key == ord("q"):
             self.overlay = None
@@ -830,7 +1121,7 @@ class HertixTUI:
             return
 
         if ov in ("speed", "skip_fwd", "skip_bwd", "sort", "eq_preset", "bass",
-                  "audio_fmt", "audio_qual", "video_qual", "dl_conc"):
+                  "audio_fmt", "audio_qual", "video_qual", "dl_conc", "theme", "crossfade"):
             _, choices, _ = choice_spec(self, ov)
             if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
             if DOWN: self.ov_cursor = min(len(choices) - 1, self.ov_cursor + 1)
@@ -860,6 +1151,11 @@ class HertixTUI:
                     self.settings["videoQuality"] = val
                 elif ov == "dl_conc":
                     self.settings["dlConcurrency"] = int(val)
+                elif ov == "theme":
+                    self.settings["theme"] = val
+                    self._apply_theme()
+                elif ov == "crossfade":
+                    self.settings["crossfade"] = 0 if val == "Off" else int(val.rstrip("s"))
                 self.lib["settings"] = self.settings
                 save_library(self.lib)
                 self.overlay = None
@@ -915,7 +1211,7 @@ class HertixTUI:
             tracks = self._visible_tracks()
             t = tracks[self.cursor] if tracks and self.cursor < len(tracks) else None
             if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
-            if DOWN: self.ov_cursor = min(7, self.ov_cursor + 1)
+            if DOWN: self.ov_cursor = min(8, self.ov_cursor + 1)
             if ENTER and t:
                 i = self.ov_cursor
                 if i == 0:   self._play_tracks(tracks, self.cursor)
@@ -930,6 +1226,8 @@ class HertixTUI:
                     self._attach_lyrics(t)
                 elif i == 7:
                     self._remove_track(t["id"])
+                elif i == 8:
+                    self._cloud_upload(t)
                 self.overlay = None
 
         elif ov == "queue_actions":
@@ -978,6 +1276,8 @@ class HertixTUI:
         elif ov in ("help", "lyrics", "track_info"):
             if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
             if DOWN: self.ov_cursor += 1
+            if ov == "lyrics" and key == ord("r") and self.current_track():
+                self._want_lyrics(self.current_track(), force=True)
             if ov == "lyrics" and key == ord("L"):
                 t = self.current_track()
                 if t:
@@ -1003,6 +1303,31 @@ class HertixTUI:
     def _key_normal(self, key):
         if key == ord("q"):
             self._quit = True
+            return
+
+        if key == ord("t"):
+            self._cycle_theme()
+            return
+        if key == ord("m"):
+            if self._muted_from is None or self.lib["volume"] > 0:
+                self._muted_from = self.lib["volume"]
+                self._set_volume(0)
+                self._status("Muted")
+            else:
+                self._set_volume(self._muted_from)
+                self._status("Unmuted")
+            return
+
+        if key in (ord("k"), ord("j"), curses.KEY_PPAGE, curses.KEY_NPAGE,
+                   curses.KEY_HOME, curses.KEY_END, ord("g"), ord("G")):
+            if key in (ord("k"), ord("j")):
+                step, times = (curses.KEY_UP if key == ord("k") else curses.KEY_DOWN), 1
+            else:
+                up = key in (curses.KEY_PPAGE, curses.KEY_HOME, ord("g"))
+                step = curses.KEY_UP if up else curses.KEY_DOWN
+                times = 10 if key in (curses.KEY_PPAGE, curses.KEY_NPAGE) else self._row_count()
+            for _ in range(times):
+                self._key_normal(step)
             return
 
         if key == ord("?"):
@@ -1036,6 +1361,7 @@ class HertixTUI:
             return
 
         if key == curses.KEY_UP:
+            self.cursor = min(self.cursor, max(0, self._row_count() - 1)) if self.tab != TAB_QUEUE else self.cursor
             if self.tab == TAB_QUEUE:
                 self.q_cursor = max(0, self.q_cursor - 1)
             elif self.tab == TAB_DOWNLOADS:
@@ -1092,18 +1418,14 @@ class HertixTUI:
                     self.lib_category = "Overview"; self.cursor = 0
                 return
             if key == curses.KEY_LEFT and self.current_track():
-                sec = float(self.settings.get("skipBackward", 10))
-                self.mpv.seek_relative(-sec)
-                self._status(f"Rewind -{int(sec)}s")
+                self._skip(False)
             return
 
         if key == curses.KEY_RIGHT:
             if self.tab == TAB_LIBRARY:
                 self._enter_library()
             elif self.current_track():
-                sec = float(self.settings.get("skipForward", 10))
-                self.mpv.seek_relative(sec)
-                self._status(f"Forward +{int(sec)}s")
+                self._skip(True)
             return
 
         if key == ord("/"):
@@ -1144,18 +1466,16 @@ class HertixTUI:
         if key == ord("n"): self._next(1);    return
         if key == ord("p"): self._previous(); return
         if key in (ord(">"), ord(".")):
-            sec = float(self.settings.get("skipForward", 10))
-            self.mpv.seek_relative(sec)
-            self._status(f"Forward +{int(sec)}s")
+            self._skip(True)
             return
         if key in (ord("<"), ord(",")):
-            sec = float(self.settings.get("skipBackward", 10))
-            self.mpv.seek_relative(-sec)
-            self._status(f"Rewind -{int(sec)}s")
+            self._skip(False)
             return
 
         if key == ord("s"):
             self.lib["shuffle"] = not self.lib["shuffle"]
+            self._shuffled.clear()
+            self._back.clear()
             self._status("Shuffle " + ("on" if self.lib["shuffle"] else "off"))
             save_library(self.lib)
             return
@@ -1167,13 +1487,11 @@ class HertixTUI:
             return
 
         if key in (ord("+"), ord("=")):
-            self.mpv.set_volume(self.mpv.volume + 5)
-            self.lib["volume"] = self.mpv.volume
+            self._set_volume(self.lib["volume"] + 5)
             save_library(self.lib)
             return
         if key == ord("-"):
-            self.mpv.set_volume(self.mpv.volume - 5)
-            self.lib["volume"] = self.mpv.volume
+            self._set_volume(self.lib["volume"] - 5)
             save_library(self.lib)
             return
 
@@ -1270,6 +1588,7 @@ class HertixTUI:
                 save_library(self.lib)
             return
         if key == ord("c") and self.tab == TAB_QUEUE:
+            self._cancel_fade()
             self.lib["queue"] = []; self.lib["queueIndex"] = 0
             self.mpv.set_pause(True)
             save_library(self.lib)
@@ -1289,6 +1608,24 @@ class HertixTUI:
         if key == ord("i"): self.overlay = "track_info"; self.ov_cursor = 0; return
         if key == ord("S"): self.overlay = "sort";       self.ov_cursor = 0; return
         if key == ord("P"): self.overlay = "playlist_pick"; self.ov_cursor = 0; return
+
+    def _row_count(self) -> int:
+        """Rows in the list under the cursor (for Home/End and clamping)."""
+        if self.tab == TAB_QUEUE:
+            return len(self.queue)
+        if self.tab == TAB_DOWNLOADS:
+            return len(self.dl.items())
+        if self.tab == TAB_HOME:
+            return len(QUICK_ACCESS_ITEMS)
+        if self.tab == TAB_SETTINGS:
+            return sum(1 for r in SETTINGS_ROWS if r[2] not in ("section", "sep", "info"))
+        if self.lib_category == "Overview" and not self.search:
+            return 7
+        if self.lib_category == "Playlists" and not self.lib_playlist:
+            return len(self.playlists) + 1
+        if self.lib_category in ("Albums", "Artists", "Folders") and not self.lib_group:
+            return len(self._group_items())
+        return len(self._visible_tracks())
 
     def _key_enter(self):
         if self.tab == TAB_HOME:
@@ -1402,6 +1739,8 @@ class HertixTUI:
                 "audioQuality":  "audio_qual",
                 "videoQuality":  "video_qual",
                 "dlConcurrency": "dl_conc",
+                "theme":         "theme",
+                "crossfade":     "crossfade",
             }
             self.overlay = ov_map[key]
             _, choices, cur_val = choice_spec(self, self.overlay)
@@ -1426,17 +1765,13 @@ class HertixTUI:
                 save_library(self.lib)
                 self._status("Play history cleared")
             elif key == "__cloud_sync__":
-                from . import cloud
-                sess = cloud.ensure_valid_session()
-                if not sess:
-                    self._status("Not signed in — run 'hertix login' first", dur=4.0)
-                else:
-                    self._status("Syncing cloud songs...")
-                    self._draw()
-                    n = cloud.sync_cloud_songs(sess)
-                    self.lib = load_library()
-                    self.account = cloud.account_summary(sess)
-                    self._status(f"Synced {n} cloud song(s)")
+                self._cloud_pull()
+            elif key == "__cloud_backup__":
+                self._cloud_backup()
+            elif key == "__backup__":
+                self._save_backup()
+            elif key == "__restore__":
+                self._restore_backup()
             elif key == "__sign_out__":
                 from . import cloud
                 cloud.clear_session()
@@ -1454,8 +1789,13 @@ class HertixTUI:
 
         self._handle_mpv_events()
         self._handle_download_events()
+        self._handle_lyrics_events()
+        while self._cloud_done:
+            self._cloud_done.pop(0)()
+        self._apply_theme()
+        self._maybe_start_fade()
 
-        if self.lib.get("volume") != self.mpv.volume:
+        if not self._fade and self.lib.get("volume") != self.mpv.volume:
             self.lib["volume"] = self.mpv.volume
             save_library(self.lib)
 
@@ -1466,6 +1806,7 @@ class HertixTUI:
                 self._record_play(t["id"])
 
         self._check_sleep()
+        self._publish()
 
         if self.settings.get("rememberPosition", True):
             self.lib["position"] = int(self.mpv.position * 1000)
@@ -1481,6 +1822,13 @@ class HertixTUI:
         curses.curs_set(0)
         curses.noecho()
 
+        self._apply_theme()
+        curses.mousemask(curses.BUTTON4_PRESSED | getattr(curses, "BUTTON5_PRESSED", 0x200000))
+        if self.mpris.start():
+            # Hertix speaks MPRIS itself; mpv's own plugin would show a second
+            # player whose next/previous cannot see the queue.
+            self._mpv_args = ["--load-scripts=no"]
+        self.mpv = MpvIPC(self._mpv_args)
         self.mpv.start(
             volume=self.lib.get("volume", 80),
             speed=float(self.settings.get("speed", 1.0)),
@@ -1521,18 +1869,28 @@ class HertixTUI:
                     else:
                         self._previous()
 
+                self._handle_media_keys()
+
                 while True:
                     try:
-                        key = self.scr.getch()
+                        key = self.scr.get_wch()
                     except curses.error:
-                        key = -1
-                    if key == -1:
                         break
+                    if isinstance(key, str):
+                        if ord(key) > 126:
+                            # Not a shortcut, but a real letter in a search.
+                            if self.search_mode and key.isprintable():
+                                self.search += key
+                                self.cursor = 0
+                            continue
+                        key = ord(key)
                     self._handle_key(key)
                     if self._quit:
                         break
 
                 now = time.time()
+                if self._fade and now - last_draw >= 0.05:
+                    self._step_fade()
                 if now - last_tick >= 0.25:
                     self._tick()
                     last_tick = now
@@ -1548,19 +1906,72 @@ class HertixTUI:
             except OSError:
                 pass
 
+        self._cancel_fade()
         if self.settings.get("rememberPosition", True):
             self.lib["position"] = int(self.mpv.position * 1000)
-        self.lib["volume"] = self.mpv.volume
         save_library(self.lib)
+        self.mpris.stop()
         self.artwork.sync_kitty(None)
         self.dl.stop()
         self.mpv.stop()
+
+
+USAGE = """Usage: hertix [files or folders...]
+  hertix login | logout        cloud account
+  hertix backup [file]         save playlists, favorites and song details
+  hertix restore <file>        merge a backup made on this PC or the phone
+  hertix themes                list themes (change inside the player with t)
+While it runs, media keys and `playerctl -p hertix` control it."""
+
+
+def _running() -> bool:
+    path = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "hertix-tui.pid"
+    try:
+        pid = int(path.read_text())
+        return b"hertix" in pathlib.Path(f"/proc/{pid}/cmdline").read_bytes().lower()
+    except (OSError, ValueError):
+        return False
+
+
+def _backup_command(action: str, args: list) -> int:
+    lib = load_library()
+    try:
+        if action == "backup":
+            print(f"Saved {backup.save_backup(lib, args[0] if args else '~/hertix-library.json')}")
+            return 0
+        if not args:
+            print(USAGE, file=sys.stderr)
+            return 2
+        if _running():
+            print("Hertix is open and would overwrite the change. Use Settings > Restore there, "
+                  "or quit it first.", file=sys.stderr)
+            return 1
+        result = backup.restore_library(lib, backup.read_backup(args[0]))
+        save_library(lib)
+        print("Restored {playlists} playlists, {favorites} favorites; "
+              "{matched} songs matched, {missing} not on this PC".format(**result))
+        return 0
+    except (OSError, ValueError, TypeError, AttributeError) as e:
+        print(f"{action} failed: {e}", file=sys.stderr)
+        return 1
 
 
 def main():
     from hertix_tui import cloud
 
     args = sys.argv[1:]
+    if args and args[0] in ("-h", "--help", "help"):
+        print(USAGE)
+        return
+    if args and args[0] in ("-V", "--version"):
+        from hertix_tui import __version__
+        print(f"hertix {__version__}")
+        return
+    if args and args[0] == "themes":
+        print("\n".join(theme.theme_names()))
+        return
+    if args and args[0] in ("backup", "restore"):
+        sys.exit(_backup_command(args[0], args[1:]))
     if args and args[0] == "logout":
         cloud.clear_session()
         print("Signed out of Hertix.")
@@ -1586,7 +1997,7 @@ def main():
                 print(f"   Added {added} cloud track(s) to library.")
 
     def _run(stdscr):
-        init_colors()
+        theme.init_colors()
         app = HertixTUI(stdscr, initial_paths=initial_paths)
         app.run()
 

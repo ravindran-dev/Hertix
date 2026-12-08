@@ -54,7 +54,18 @@ Queue policies, storage mechanisms and platform integration differ between Andro
 - Full-screen terminal dashboard (`hertix-tui.py` + `hertix_tui/`) with **Home**, **Downloads**, **Library**, **Queue**, and **Settings** tabs.
 - Live audio visualizer, album artwork preview, waveform-style progress bar, shuffle/repeat/speed controls, and local library indexing (`All Songs`, `Favorites`, `Recently Played`, `Albums`, `Artists`, `Folders`).
 - Integrated YouTube & URL downloader (`[y]` YouTube, `[u]` URL) powered by `yt-dlp` + `ffmpeg`, plus `mpv` IPC playback.
-- Keyboard-first navigation: `Tab` switch tabs, `Space` play/pause, `n`/`p` next/prev, `>`/`<` seek, `/` search, `a` add folder/file, `?` help, `q` quit.
+- Keyboard-first navigation: `Tab` switch tabs, `Space` play/pause, `n`/`p` next/prev, `>`/`<` seek, `j`/`k` move, `/` search, `a` add folder/file, `t` theme, `?` help, `q` quit. The mouse wheel scrolls lists.
+- Synced lyrics from LRCLIB (can be turned off in Settings), crossfade, and media keys / `playerctl -p hertix` through MPRIS (needs `python-gobject`).
+- Library backup and restore in the Android app's format: `hertix backup [file]`, `hertix restore <file>`. Songs are matched by title, artist and length; audio files are not included.
+- Cloud: sync from cloud adds songs, favourites and playlists to this PC; cloud backup only creates rows that do not exist yet, so it never overwrites or deletes phone data. Single songs can be uploaded from the `o` menu.
+
+#### Themes
+
+`auto` (default) follows the active Dmon desktop theme while the player runs, and uses the classic pink palette without Dmon. Also built in: `hertix`, `void`, `carbon`, `frost`, `aurora`, `ember`, `mono`. Add your own as `~/.config/hertix/themes/<name>.json`; any colour left out comes from `void`:
+
+```json
+{"colors": {"bg0": "#101010", "fg": "#EEEEEE", "accent": "#FFAA00"}}
+```
 
 See [player behavior and persistence](docs/MUSIC_PLAYER.md) and the [device audit](docs/MUSIC_PLAYER_AUDIT.md) for tested behavior and platform limitations.
 
@@ -127,7 +138,7 @@ Read the [architecture guide](docs/architecture.md) for component boundaries, da
 
 ```text
 hertix-tui.py            Terminal TUI entrypoint
-hertix_tui/              Terminal TUI modules (app, player, visualizer, artwork, downloader)
+hertix_tui/              Terminal TUI modules (app, player, theme, lyrics, mpris, cloud sync, downloader)
 android/                 Native Android app, services, tests and licensing
 src/                     React interface, API boundary, store and utilities
 src-tauri/               Rust desktop runtime and media pipeline
@@ -146,6 +157,12 @@ npm ci
 npm run lint
 npm test
 npm run build
+```
+
+Terminal TUI:
+
+```sh
+python3 -B -m unittest discover -s tests/tui
 ```
 
 Android:
@@ -173,7 +190,7 @@ Instrumentation includes generated local audio and metadata fixtures; it does no
 - [Mobile UI and motion audit](docs/UI_COMPACT_AUDIT.md): device tests, responsive layouts, glass rendering, frame samples and remaining performance limits.
 - [Windows verification](docs/verification.md): dated scheduler, media, archive and packaging results.
 
-Android lock-screen controls, Bluetooth/headset behavior, real interruptions and OEM background restrictions still require broader physical-device acceptance. Crossfade, virtualizer and loudness normalization are not implemented. Audio-effect availability varies by device. Frame samples include occasional slow frames; sustained 60fps is not certified.
+Android lock-screen controls, Bluetooth/headset behavior, real interruptions and OEM background restrictions still require broader physical-device acceptance. Virtualizer and loudness normalization are not implemented. Audio-effect availability varies by device. Frame samples include occasional slow frames; sustained 60fps is not certified.
 
 YouTube availability and authentication requirements can change; an engine update may be necessary. No iOS application is included. Production Android signing and Windows code signing require publisher-controlled credentials.
 
