@@ -147,8 +147,8 @@ def draw_online_search(screen, height, width, app):
             frame_top = 3 if view_h >= 6 else 2
             if frame_top == 3:
                 write(view_y + 2, view_x + 2, _clip(_one_line(item.get("title")), view_w - 4)[0])
-            if view_h >= 4 and player and player.frame:
-                frame = player.frame
+            frame = (player.frame or player.thumbnail) if player else None
+            if view_h >= 4 and frame:
                 fh, fw = _fit_frame(frame, view_h - frame_top - 1, view_w - 4)
                 x = view_x + max(2, (view_w - fw) // 2)
                 y = view_y + frame_top

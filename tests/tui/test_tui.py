@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 _HOME = tempfile.mkdtemp(prefix="hertix-test-")
 os.environ.update(HOME=_HOME, XDG_CONFIG_HOME=f"{_HOME}/.config")
 
-from hertix_tui import backup, cloudsync, crossfade, data, lyrics, theme  # noqa: E402
+from hertix_tui import app as app_module, backup, cloud, cloudsync, crossfade, data, downloader, lyrics, theme  # noqa: E402
 from hertix_tui.app import HertixTUI  # noqa: E402
 from hertix_tui.online_search import OnlineSearch  # noqa: E402
 
@@ -32,6 +32,38 @@ def library(*tracks):
 
 
 class OnlineFeed(unittest.TestCase):
+    def test_video_search_does_not_wait_for_the_slower_provider(self):
+        finish_slow_search = threading.Event()
+
+        def slow_search(_query):
+            finish_slow_search.wait(2)
+            return []
+
+        expected = [{"title": "Fast result"}]
+        try:
+            with mock.patch.object(downloader, "_search_youtube_videos", slow_search), \
+                    mock.patch.object(downloader, "_ytm_search_http", return_value=expected):
+                started = time.monotonic()
+                self.assertEqual(downloader.search_youtube("clip", "videos"), expected)
+                self.assertLess(time.monotonic() - started, 1)
+        finally:
+            finish_slow_search.set()
+
+    def test_opening_with_saved_session_does_not_wait_for_cloud(self):
+        with mock.patch.object(sys, "argv", ["hertix"]), \
+                mock.patch.object(cloud, "is_configured", return_value=True), \
+                mock.patch.object(cloud, "load_session", return_value={"access_token": "cached"}), \
+                mock.patch.object(cloud, "ensure_valid_session") as refresh, \
+                mock.patch.object(theme, "init_colors"), \
+                mock.patch.object(app_module, "HertixTUI") as app, \
+                mock.patch.object(app_module.curses, "wrapper", side_effect=lambda run: run(mock.Mock())), \
+                mock.patch.object(app_module.shutil, "which", return_value="mpv"), \
+                mock.patch("builtins.print"):
+            app_module.main()
+            app.return_value._cloud_pull.assert_called_once_with()
+            app.return_value.run.assert_called_once_with()
+            refresh.assert_not_called()
+
     def test_debounce_and_late_response(self):
         now = 0
         first_started = threading.Event()

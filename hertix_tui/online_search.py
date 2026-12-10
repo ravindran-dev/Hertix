@@ -48,7 +48,7 @@ class OnlineSearch:
             self.results = self._cache[key]
             self._cache.move_to_end(key)
             return
-        self.due = self._clock() + (0 if immediate else 0.38)
+        self.due = self._clock() + (0 if immediate else 0.25)
 
     def edit(self, text, delete_before=False, delete_after=False):
         start = self.caret - 1 if delete_before and self.caret else self.caret

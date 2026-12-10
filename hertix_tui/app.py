@@ -864,6 +864,10 @@ class HertixTUI:
         item = self.online.selected
         if not item or item.get("playlist"):
             return
+        if full and self.preview and self.preview.active and self._preview_url == item["url"]:
+            self._pause_library_for_preview()
+            self.preview.play_full()
+            return
         self._stop_preview()
         self._preview_url = item["url"]
         volume = self.lib.get("volume", 80)
@@ -889,7 +893,7 @@ class HertixTUI:
             self._stop_preview()
             if url:
                 self._preview_url = url
-                self._preview_due = time.monotonic() + 0.45
+                self._preview_due = time.monotonic() + 0.18
         if self._preview_due is not None and time.monotonic() >= self._preview_due:
             self._start_preview()
         if self.preview:
@@ -2204,21 +2208,15 @@ def main():
     force_login = bool(args and args[0] == "login")
     initial_paths = args[1:] if force_login else args
 
-    if cloud.is_configured():
-        sess = None if force_login else cloud.ensure_valid_session()
-        if sess is None:
-            sess = cloud.interactive_login()
-        if sess is not None:
-            email = (sess.get("user") or {}).get("email")
-            if email:
-                print(f"♫  Signed in as {email} — syncing songs...")
-            added = cloud.sync_cloud_songs(sess)
-            if added:
-                print(f"   Added {added} cloud track(s) to library.")
+    sync_on_open = cloud.is_configured()
+    if sync_on_open and (force_login or not cloud.load_session()):
+        sync_on_open = cloud.interactive_login() is not None
 
     def _run(stdscr):
         theme.init_colors()
         app = HertixTUI(stdscr, initial_paths=initial_paths)
+        if sync_on_open:
+            app._cloud_pull()
         app.run()
 
     try:

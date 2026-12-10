@@ -1,6 +1,7 @@
 """Capture small synchronized video frames from an isolated mpv preview process."""
 
 import json
+from functools import lru_cache
 import os
 from pathlib import Path
 import queue
@@ -11,13 +12,29 @@ import subprocess
 import tempfile
 import threading
 import time
+from urllib.parse import parse_qs, urlsplit
+from urllib.request import urlopen
 import zlib
 
 from .downloader import valid_youtube_url
 
 PREVIEW_SECONDS = 18
 FRAME_INTERVAL = 0.16
-FORMAT = "b[height<=360]/bv[height<=360]+ba/b[height<=480]/bestaudio"
+STARTUP_TIMEOUT = 14
+FORMAT = "b[height<=360]/bv[height<=240]+ba/b[height<=480]/bv[height<=360]+ba/bestaudio"
+THUMBNAIL_SLOTS = threading.BoundedSemaphore(2)
+
+
+@lru_cache(maxsize=24)
+def _thumbnail(video_id):
+    with urlopen(f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg", timeout=5) as response:
+        jpeg = response.read(256 * 1024)
+    result = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", "pipe:0", "-frames:v", "1", "-pix_fmt", "rgb24",
+         "-c:v", "png", "-pred", "none", "-f", "image2pipe", "pipe:1"],
+        input=jpeg, capture_output=True, check=True, timeout=2,
+    )
+    return result.stdout
 
 
 def _terminate(proc, sig=signal.SIGTERM):
@@ -40,6 +57,7 @@ class Preview:
         self.duration = 0.0
         self.state = "Loading preview"
         self.frame = None
+        self.thumbnail = None
         self.sequence = 0
         self._process = None
         self._stop = threading.Event()
@@ -48,6 +66,8 @@ class Preview:
         self._latest_frame = None
         self._times = {}
         threading.Thread(target=self._run, args=(volume,), daemon=True).start()
+        if not _local:
+            threading.Thread(target=self._load_thumbnail, daemon=True).start()
 
     @property
     def active(self):
@@ -60,6 +80,29 @@ class Preview:
     def set_muted(self, muted):
         self.muted = muted
         self._commands.put(["set_property", "mute", muted])
+
+    def play_full(self):
+        self.full = True
+        self.set_muted(False)
+        if self.paused:
+            self.set_paused(False)
+        if self.state == "Previewing":
+            self.state = "Playing"
+
+    def _load_thumbnail(self):
+        url = urlsplit(self.url)
+        video_id = parse_qs(url.query).get("v", [url.path.rsplit("/", 1)[-1]])[0]
+        if len(video_id) != 11 or not all(c.isascii() and (c.isalnum() or c in "-_") for c in video_id):
+            return
+        if not THUMBNAIL_SLOTS.acquire(blocking=False):
+            return
+        try:
+            if not self._stop.is_set():
+                self.thumbnail = _thumbnail(video_id)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        finally:
+            THUMBNAIL_SLOTS.release()
 
     def toggle_pause(self):
         self.set_paused(not self.paused)
@@ -79,9 +122,10 @@ class Preview:
             return
         while True:
             try:
-                self.state = self._messages.get_nowait()
+                state = self._messages.get_nowait()
             except queue.Empty:
                 break
+            self.state = "Playing" if self.full and state == "Previewing" else state
         latest = self._latest_frame
         if latest and latest[0] != self.sequence:
             self.sequence, self.frame = latest
@@ -113,13 +157,15 @@ class Preview:
         args = [
             "mpv", "--no-terminal", "--no-config", "--load-scripts=no", "--vo=null",
             "--idle=yes", "--force-window=no", "--audio-display=no", "--sub=no", "--ytdl=yes",
+            "--network-timeout=6", "--cache-secs=6", "--cache-pause-initial=no",
+            "--script-opts=ytdl_hook-all_formats=no",
+            "--ytdl-raw-options=socket-timeout=5,retries=0,extractor-retries=0",
+            "--ytdl-raw-options-append=extractor-args=youtube:player_skip=initial_data",
             f"--ytdl-format={FORMAT}", f"--input-ipc-server={server}", f"--volume={volume}",
             f"--mute={'yes' if muted else 'no'}", "--screenshot-high-bit-depth=no",
             "--screenshot-png-filter=0", "--screenshot-png-compression=1",
             "--vf=lavfi=[scale=w=320:h=180:force_original_aspect_ratio=decrease]",
         ]
-        if not self.full:
-            args.append(f"--length={PREVIEW_SECONDS}")
         self._process = proc = subprocess.Popen(
             args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True,
@@ -147,7 +193,7 @@ class Preview:
         ready, shot_pending = False, False
         sequence, next_shot = 0, 0
         buffer = b""
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + STARTUP_TIMEOUT
         send(["observe_property", 1, "time-pos"])
         send(["observe_property", 2, "duration"])
         send(["loadfile", self.url, "replace"])
@@ -184,6 +230,9 @@ class Preview:
                     name, value = reply.get("name"), reply.get("data")
                     if name in ("time-pos", "duration") and isinstance(value, (int, float)):
                         self._times[name] = value
+                        if name == "time-pos" and not self.full and value >= PREVIEW_SECONDS:
+                            self._messages.put("Preview ended")
+                            return
                 elif reply.get("event") == "end-file":
                     if not self._stop.is_set():
                         self._messages.put("Preview ended" if reply.get("reason") == "eof" else "Preview unavailable")

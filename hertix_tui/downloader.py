@@ -185,30 +185,30 @@ def _ytm_search_http(query: str, kind: str = "songs") -> list:
     if params:
         payload["params"] = params
 
-    req = urllib.request.Request(
-        "https://music.youtube.com/youtubei/v1/search?prettyPrint=false",
-        data=json.dumps(payload).encode("utf-8"),
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Origin": "https://music.youtube.com",
-            "X-Origin": "https://music.youtube.com",
-            "Referer": "https://music.youtube.com/",
-            "X-YouTube-Client-Name": "67",
-            "X-YouTube-Client-Version": version,
-            "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+    endpoint = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+    body = json.dumps(payload).encode("utf-8")
+    if shutil.which("curl"):
+        result = subprocess.run(
+            ["curl", "--silent", "--show-error", "--fail", "--compressed", "--max-time", "9",
+             "--header", "Content-Type: application/json", "--data-binary", "@-", endpoint],
+            input=body, capture_output=True, timeout=10,
+        )
+        if result.returncode:
+            raise OSError("YouTube Music search did not respond.")
+        data = json.loads(result.stdout)
+    else:
+        req = urllib.request.Request(endpoint, data=body, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.load(resp)
     return _parse_ytm_results(data, kind)
 
 
 def _search_youtube_videos(query: str, limit: int = 12) -> list:
     r = subprocess.run(
-        ["yt-dlp", "--ignore-config", "--flat-playlist", "--dump-single-json",
+        ["yt-dlp", "--ignore-config", "--socket-timeout", "5", "--retries", "0",
+         "--extractor-retries", "0", "--flat-playlist", "--dump-single-json",
          f"ytsearch{limit}:{query}"],
-        capture_output=True, text=True, timeout=20,
+        capture_output=True, text=True, timeout=10,
     )
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip() or "YouTube search failed")
@@ -238,20 +238,43 @@ def _search_youtube_videos(query: str, limit: int = 12) -> list:
     return out
 
 
+def _search_videos(query):
+    finished = pyqueue.Queue()
+
+    def work(search):
+        try:
+            finished.put(search(query))
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            finished.put(None)
+
+    for search in (_search_youtube_videos, lambda text: _ytm_search_http(text, "videos")):
+        threading.Thread(target=work, args=(search,), daemon=True).start()
+    deadline = time.monotonic() + 10
+    reached_provider = False
+    for _ in range(2):
+        try:
+            result = finished.get(timeout=max(0, deadline - time.monotonic()))
+        except pyqueue.Empty:
+            break
+        if result:
+            return result
+        reached_provider |= result is not None
+    if reached_provider:
+        return []
+    raise RuntimeError("YouTube search did not respond.")
+
+
 def search_youtube(query: str, kind: str = "songs") -> list:
     clean = re.sub(r"\s+", " ", query.strip())[:100]
     if len(clean) < 2:
         raise ValueError("Enter at least 2 characters to search.")
     if kind == "videos":
-        try:
-            return _search_youtube_videos(clean)
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-            return _ytm_search_http(clean, kind)
+        return _search_videos(clean)
     try:
         res = _ytm_search_http(clean, kind)
         if res or kind == "playlists":
             return res
-    except (OSError, ValueError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         if kind == "playlists":
             raise
     return _search_youtube_videos(clean)
