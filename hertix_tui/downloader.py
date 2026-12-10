@@ -114,15 +114,17 @@ def _parse_ytm_results(root: dict, req_type: str) -> list:
             if t:
                 texts.append(t.strip())
         title = texts[0] if texts else ""
-        vid = _find_first_str(row, "videoId")
-        pid = _find_first_str(row, "playlistId")
-        if vid:
+        browse = _find_first_str(row.get("navigationEndpoint", {}), "browseId")
+        pid = browse.removeprefix("VL") if browse.startswith("VL") else ""
+        vid = _find_first_str(row, "videoId") if not pid else ""
+        if not pid and not vid:
+            pid = _find_first_str(row, "playlistId").removeprefix("VL")
+        if pid:
+            rid, rtype = pid, "playlist"
+            url = f"https://www.youtube.com/playlist?list={pid}"
+        elif vid:
             rid, rtype = vid, "video"
             url = f"https://www.youtube.com/watch?v={vid}"
-        elif pid:
-            rid, rtype = pid, "playlist"
-            clean_pid = pid[2:] if pid.startswith("VL") else pid
-            url = f"https://www.youtube.com/playlist?list={clean_pid}"
         else:
             continue
         if not title or rid in seen:
@@ -259,7 +261,8 @@ def analyze_url(raw_url: str) -> dict:
     """Inspect a YouTube video or playlist URL via yt-dlp without downloading."""
     url = valid_youtube_url(raw_url)
     r = subprocess.run(
-        ["yt-dlp", "--ignore-config", "--flat-playlist", "--dump-single-json",
+        ["yt-dlp", "--ignore-config", "--socket-timeout", "8", "--retries", "1",
+         "--extractor-retries", "1", "--flat-playlist", "--dump-single-json",
          "--skip-download", url],
         capture_output=True, text=True, timeout=30,
     )
@@ -376,6 +379,7 @@ class DownloadManager:
         create_playlist: bool = True,
         playlist_name: str = "",
         auto_zip: bool = False,
+        install_to_library: bool = False,
     ) -> str:
         opts = dict(self._get_settings())
         job_id = str(uuid.uuid4())
@@ -386,6 +390,7 @@ class DownloadManager:
             "quality": str(quality),
             "audioFormat": str(audio_format),
             "createPlaylist": bool(create_playlist),
+            "installToLibrary": bool(install_to_library),
             "playlistName": (playlist_name or media.get("title") or "YouTube Playlist").strip(),
             "autoZip": bool(auto_zip),
             "downloadDir": opts.get("downloadDir") or str(pathlib.Path.home() / "Music" / "Hertix"),

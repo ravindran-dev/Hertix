@@ -53,7 +53,8 @@ Queue policies, storage mechanisms and platform integration differ between Andro
 
 - Full-screen terminal dashboard (`hertix-tui.py` + `hertix_tui/`) with **Home**, **Downloads**, **Library**, **Queue**, and **Settings** tabs.
 - Live audio visualizer, album artwork preview, waveform-style progress bar, shuffle/repeat/speed controls, and local library indexing (`All Songs`, `Favorites`, `Recently Played`, `Albums`, `Artists`, `Folders`).
-- Live YouTube search (`y`) with video previews, plus an integrated downloader for search results and pasted URLs (`u`). Type a query, use `↓` to browse results, `m` to hear the selected preview, `Enter` for full playback, and `d` for download options. Kitty displays colour video. Other terminals display a moving text preview.
+- The YouTube search popup (`y`) updates as you type and previews the highlighted video. Press `m` for preview audio, `Enter` for full playback, or `d` to download a video. Kitty displays colour video. Other terminals display a moving text preview.
+- Open playlist search directly with `Y`, or paste a playlist URL with `u`. Open a result, use `Space` to toggle tracks (`A` selects all, `N` clears all), then press `Enter` to review and confirm the install. Audio installs add the selected tracks to the Hertix library and create a named playlist by default.
 - Keyboard-first navigation: `Tab` switch tabs, `Space` play/pause, `n`/`p` next/prev, `>`/`<` seek, `j`/`k` move, `/` search, `a` add folder/file, `t` theme, `?` help, `q` quit. The mouse wheel scrolls lists.
 - Synced lyrics from LRCLIB (can be turned off in Settings), crossfade, and media keys / `playerctl -p hertix` through MPRIS (needs `python-gobject`).
 - Library backup and restore in the Android app's format: `hertix backup [file]`, `hertix restore <file>`. Songs are matched by title, artist and length; audio files are not included.

@@ -145,7 +145,7 @@ def draw_downloads_view(scr, y: int, x: int, h: int, w: int, app):
 
     if not jobs:
         safe_addstr(scr, iy + 1, ix, "No downloads yet.", C(CP_WHITE) | curses.A_BOLD)
-        safe_addstr(scr, iy + 2, ix, "Press [y] for live YouTube search, or [u] to paste a video or playlist URL.", C(CP_PINK))
+        safe_addstr(scr, iy + 2, ix, "[y] YouTube search   [Y] Playlists   [u] Paste URL", C(CP_PINK))
         return
 
     app.dl_cursor = max(0, min(app.dl_cursor, len(jobs) - 1))
@@ -664,50 +664,59 @@ def draw_overlay(scr, h: int, w: int, app):
     elif ov == "dl_options":    _ov_dl_options(scr, h, w, app)
 
 
+def download_option_rows(opt):
+    is_pl = bool(opt["media"].get("playlist"))
+    audio = bool(opt["audio"])
+    rows = [("format", "Format", "Audio" if audio else "Video (MP4)")]
+    best = opt["quality"] == "best"
+    if audio:
+        rows.append(("audio_fmt", "Audio codec", opt["audioFormat"].upper()))
+        rows.append(("quality", "Audio quality", "Best" if best else f"{opt['quality']} kbps"))
+    else:
+        rows.append(("quality", "Video quality", "Best" if best else f"{opt['quality']}p"))
+    if is_pl and audio:
+        rows.append(("create_pl", "Create playlist", "Yes" if opt["createPlaylist"] else "No"))
+        if opt["createPlaylist"]:
+            rows.append(("pl_name", "Playlist name", opt["playlistName"]))
+    if is_pl:
+        rows.append(("auto_zip", "Create ZIP", "Yes" if opt["autoZip"] else "No"))
+    rows.append(("start", "Start Install" if opt["install"] and audio else "Start Download", "[Enter]"))
+    return rows
+
+
 def _ov_dl_options(scr, h, w, app):
     opt = app.dl_draft
     if not opt:
         return
     media = opt["media"]
     is_pl = bool(media.get("playlist"))
-    audio = bool(opt["audio"])
+    rows = download_option_rows(opt)
 
-    rows = [
-        ("Format",       "Audio" if audio else "Video (MP4)"),
-    ]
-    if audio:
-        rows.append(("Audio codec",   opt["audioFormat"].upper()))
-        rows.append(("Audio quality", "Best" if opt["quality"] == "best" else f"{opt['quality']} kbps"))
-    else:
-        rows.append(("Video quality", "Best" if opt["quality"] == "best" else f"{opt['quality']}p"))
-    if is_pl and audio:
-        rows.append(("Create playlist", "Yes" if opt["createPlaylist"] else "No"))
-        if opt["createPlaylist"]:
-            rows.append(("Playlist name", opt["playlistName"]))
-    if is_pl:
-        rows.append(("Create ZIP", "Yes" if opt["autoZip"] else "No"))
-    rows.append(("Start Download", ">>> [Enter]"))
-
-    bh = min(len(rows) + 8, h - 2)
+    bh = min(len(rows) + 5, h - 2)
     bw = min(64, w - 4)
-    iy, ix, iw, ih = _modal_box(scr, h, w, bh, bw, "Download Options")
+    title = "Install Playlist" if opt["install"] and opt["audio"] else "Download Options"
+    iy, ix, iw, ih = _modal_box(scr, h, w, bh, bw, title)
 
     safe_addstr(scr, iy, ix, media.get("title", "YouTube Media")[:iw], C(CP_PINK) | curses.A_BOLD)
     meta = media.get("channel", "")
     if is_pl:
         count = media.get("count") or len(media.get("entries", []))
-        meta += f"  •  Playlist ({count} items)" if count else "  •  Playlist"
+        if opt["install"]:
+            meta += f"  •  {count} selected"
+        else:
+            meta += f"  •  Playlist ({count} items)" if count else "  •  Playlist"
     elif media.get("duration"):
         meta += f"  •  {fmt_dur(media['duration'])}"
     safe_addstr(scr, iy + 1, ix, meta[:iw], C(CP_GRAY))
-    safe_addstr(scr, iy + 2, ix, "[↑↓] Select  [Enter / ←→] Cycle/Edit  [Esc] Cancel"[:iw], C(CP_GRAY))
+    safe_addstr(scr, iy + 2, ix, "↑↓ Select   Enter Edit/Start   Esc Back"[:iw], C(CP_GRAY))
 
     ry = iy + 3
     rh = max(1, ih - 3)
     app.ov_cursor = max(0, min(app.ov_cursor, len(rows) - 1))
-    for i, (label, val) in enumerate(rows[:rh]):
-        is_sel = i == app.ov_cursor
-        is_go = label == "Start Download"
+    first = max(0, app.ov_cursor - rh + 1)
+    for i, (key, label, val) in enumerate(rows[first:first + rh]):
+        is_sel = first + i == app.ov_cursor
+        is_go = key == "start"
         line = f"  {label:<18} {val}"
         if is_sel:
             safe_addstr(scr, ry + i, ix, line[:iw].ljust(iw), C(CP_SEL) | curses.A_BOLD)
@@ -725,7 +734,7 @@ def _ov_help(scr, h, w, app):
         ("Backspace / Left",      "Go back / clear search"),
         ("", ""),
         ("YOUTUBE & DOWNLOADS", ""),
-        ("y",       "Live YouTube search and media previews"),
+        ("y / Y",   "YouTube search / find YouTube playlists"),
         ("u",       "Download or analyze a YouTube URL (video or playlist)"),
         ("Space",   "Pause / Resume selected download (Downloads tab)"),
         ("r / c",   "Retry / Cancel download (Downloads tab)"),

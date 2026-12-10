@@ -84,6 +84,30 @@ class OnlineFeed(unittest.TestCase):
         preview.stop.assert_called_once()
         self.assertFalse(app.mpv.paused)
 
+    def test_playlist_install_retains_selection_and_queues_only_checked_tracks(self):
+        app = HertixTUI(mock.Mock())
+        app.dl = mock.Mock()
+        entries = [{"title": title} for title in ("First", "Second", "Third")]
+        media = {"playlist": True, "title": "My mix", "entries": entries, "count": 3}
+        app._open_youtube_playlist(media, back="online_search")
+        picker = app.youtube_playlist
+        picker.media, picker.entries = media, entries
+        picker.checked = {0, 1, 2}
+        picker.cursor = 1
+        app._key_youtube_playlist(ord(" "))
+        app._key_youtube_playlist(10)
+        self.assertEqual(app.overlay, "dl_options")
+        app._key_overlay(27)
+        self.assertEqual(app.overlay, "youtube_playlist")
+        self.assertEqual(picker.checked, {0, 2})
+        app._key_youtube_playlist(10)
+        app._key_overlay(10)
+        job_media = app.dl.enqueue.call_args.args[0]
+        self.assertEqual(job_media["entries"], [entries[0], entries[2]])
+        self.assertEqual(job_media["count"], 2)
+        self.assertTrue(app.dl.enqueue.call_args.kwargs["install_to_library"])
+        self.assertTrue(app.dl.enqueue.call_args.kwargs["create_playlist"])
+
 
 class Themes(unittest.TestCase):
     def test_auto_follows_dmon_and_falls_back(self):

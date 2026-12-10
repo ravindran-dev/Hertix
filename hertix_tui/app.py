@@ -11,6 +11,7 @@ import signal
 import sys
 import threading
 import time
+from urllib.parse import parse_qs, urlsplit
 import uuid
 
 from . import backup, theme
@@ -48,16 +49,17 @@ from .header import draw_header
 from .lyrics import LyricsFetcher
 from .mpris import Mpris
 from .now_playing import draw_now_playing
-from .online_search import OnlineSearch
+from .online_search import OnlineSearch, PlaylistPicker
 from .player import MpvIPC
 from .player_bar import draw_player_bar
 from .preview import Preview
-from .search_view import draw_online_search
+from .search_view import draw_online_search, draw_playlist_picker
 from .sidebar import QUICK_ACCESS_ITEMS, draw_sidebar
 from .theme import CP_GRAY, CP_SEARCH, C, safe_addstr
 from .views import (
     SETTINGS_ROWS,
     choice_spec,
+    download_option_rows,
     draw_downloads_view,
     draw_library_view,
     draw_overlay,
@@ -101,13 +103,17 @@ class HertixTUI:
 
         self.online = OnlineSearch()
         self.online_hits = []
+        self.online_query_hit = None
         self.online_frame_key = None
         self.online_frame_rows = ()
+        self.youtube_playlist = PlaylistPicker()
+        self.playlist_hits = []
+        self._playlist_return = None
         self.preview = None
         self._preview_url = None
         self._preview_due = None
         self._preview_resume = None
-        self._download_from_online = False
+        self._download_return = None
         self.dl_draft = None
 
         self._heard_ms    = 0.0
@@ -407,7 +413,7 @@ class HertixTUI:
             if not job.get("audio", True):
                 self._status(f"Video saved: {job['media'].get('title', 'Done')}")
                 continue
-            if not self.settings.get("autoAdd", True):
+            if not self.settings.get("autoAdd", True) and not job.get("installToLibrary"):
                 self._status(f"Downloaded: {job['media'].get('title', 'Audio')}")
                 continue
 
@@ -872,6 +878,7 @@ class HertixTUI:
     def _poll_online(self):
         visible = self.overlay == "online_search"
         self.online.poll(visible)
+        self.youtube_playlist.poll(self.overlay == "youtube_playlist")
         if not visible:
             if self.preview or self._preview_due is not None:
                 self._stop_preview()
@@ -892,8 +899,42 @@ class HertixTUI:
 
     def _download_from_feed(self, item):
         self._stop_preview()
-        self._open_dl_options(item)
-        self._download_from_online = True
+        if item.get("playlist"):
+            self._open_youtube_playlist(item, back="online_search")
+        else:
+            self._open_dl_options(item, back="online_search")
+
+    def _open_youtube_playlist(self, item, back=None):
+        self.youtube_playlist.open(item)
+        self._playlist_return = back
+        self.overlay = "youtube_playlist"
+
+    def _key_youtube_playlist(self, key):
+        picker = self.youtube_playlist
+        enter = key in (10, 13, curses.KEY_ENTER)
+        if key == 27:
+            self.overlay = self._playlist_return
+            picker.open(None)
+        elif picker.error and (enter or key == ord("r")):
+            picker.open(picker.item)
+        elif key in (curses.KEY_UP, ord("k")):
+            picker.move(-1)
+        elif key in (curses.KEY_DOWN, ord("j")):
+            picker.move(1)
+        elif key in (curses.KEY_PPAGE, curses.KEY_NPAGE):
+            picker.move(-10 if key == curses.KEY_PPAGE else 10)
+        elif key in (curses.KEY_HOME, curses.KEY_END):
+            picker.move(-len(picker.entries) if key == curses.KEY_HOME else len(picker.entries))
+        elif key == ord(" "):
+            picker.toggle(picker.cursor)
+        elif key in (ord("a"), ord("A")):
+            picker.checked.update(range(len(picker.entries)))
+        elif key in (ord("n"), ord("N")):
+            picker.checked.clear()
+        elif enter:
+            media = picker.selected_media()
+            if media:
+                self._open_dl_options(media, back="youtube_playlist", install=True)
 
     def _key_online_search(self, key):
         online = self.online
@@ -904,6 +945,10 @@ class HertixTUI:
             return
         if key in (9, curses.KEY_BTAB):
             online.editing = not online.editing
+            return
+        if key == 16:
+            online.set_filter("playlists")
+            self._stop_preview()
             return
         if key == 6 or not online.editing and key == ord("f"):
             online.cycle_filter()
@@ -921,6 +966,10 @@ class HertixTUI:
                 online.edit("", delete_before=True)
             elif key == curses.KEY_DC:
                 online.edit("", delete_after=True)
+            elif key == 21:
+                online.query = ""
+                online.caret = 0
+                online.schedule()
             elif key == curses.KEY_LEFT:
                 online.caret = max(0, online.caret - 1)
             elif key == curses.KEY_RIGHT:
@@ -976,27 +1025,33 @@ class HertixTUI:
             elif key in (curses.KEY_LEFT, curses.KEY_RIGHT) and preview and preview.active:
                 preview.seek(-5 if key == curses.KEY_LEFT else 5)
 
-    def _open_dl_options(self, media: dict):
-        self._download_from_online = False
-        audio = True
+    def _open_dl_options(self, media: dict, back=None, install=False):
+        self._download_return = back
         self.dl_draft = {
             "media": media,
-            "audio": audio,
+            "audio": True,
+            "install": install,
             "audioFormat": str(self.settings.get("audioFormat", "mp3")),
             "quality": str(self.settings.get("audioQuality", "320")),
-            "createPlaylist": bool(self.settings.get("autoPlaylist", True)),
+            "createPlaylist": install or bool(self.settings.get("autoPlaylist", True)),
             "playlistName": media.get("title") or "YouTube Playlist",
             "autoZip": bool(self.settings.get("autoZip", False)),
         }
         self.overlay = "dl_options"
-        self.ov_cursor = 0
+        self.ov_cursor = len(download_option_rows(self.dl_draft)) - 1 if install else 0
 
     def _analyze_and_open(self, url: str):
-        self._status("Analyzing YouTube link...")
-        self._draw()
         try:
+            if parse_qs(urlsplit(url).query).get("list"):
+                self._open_youtube_playlist({"url": url.strip()})
+                return
+            self._status("Analyzing YouTube link...")
+            self._draw()
             media = analyze_url(url)
-            self._open_dl_options(media)
+            if media["playlist"]:
+                self._open_youtube_playlist(media)
+            else:
+                self._open_dl_options(media)
             self._status("")
         except Exception as e:
             self._status(f"Analyze failed: {str(e)[:60]}", dur=5.0)
@@ -1010,12 +1065,6 @@ class HertixTUI:
             safe_addstr(self.scr, 0, 0, "Terminal too small (need >= 46x14).")
             self.scr.refresh()
             self.artwork.sync_kitty(None)
-            return
-
-        if self.overlay == "online_search":
-            target = draw_online_search(self.scr, h, w, self)
-            self.scr.refresh()
-            self.artwork.sync_kitty(target)
             return
 
         now = time.time()
@@ -1045,7 +1094,12 @@ class HertixTUI:
 
         draw_player_bar(self.scr, player_y, player_h, w, self)
 
-        if self.overlay:
+        if self.overlay == "online_search":
+            self._kitty_target = draw_online_search(self.scr, h, w, self)
+        elif self.overlay == "youtube_playlist":
+            self._kitty_target = None
+            draw_playlist_picker(self.scr, h, w, self)
+        elif self.overlay:
             self._kitty_target = None
             draw_overlay(self.scr, h, w, self)
 
@@ -1158,13 +1212,22 @@ class HertixTUI:
             except curses.error:
                 return
             if self.overlay == "online_search" and state & curses.BUTTON1_CLICKED:
-                if y == 3:
-                    self.online.editing = True
-                    self.online.caret = len(self.online.query)
+                if self.online_query_hit:
+                    row, left, right = self.online_query_hit
+                    if y == row and left <= x < right:
+                        self.online.editing = True
+                        self.online.caret = len(self.online.query)
                 for first, past, left, right, index in self.online_hits:
                     if first <= y < past and left <= x < right:
                         self.online.editing = False
                         self.online.cursor = index
+                        break
+                return
+            if self.overlay == "youtube_playlist" and state & curses.BUTTON1_CLICKED:
+                for row, left, right, index in self.playlist_hits:
+                    if y == row and left <= x < right:
+                        self.youtube_playlist.cursor = index
+                        self.youtube_playlist.toggle(index)
                         break
                 return
             if state & curses.BUTTON4_PRESSED:
@@ -1175,6 +1238,8 @@ class HertixTUI:
                 return
         if self.overlay == "online_search":
             self._key_online_search(key)
+        elif self.overlay == "youtube_playlist":
+            self._key_youtube_playlist(key)
         elif self.search_mode:
             self._key_search(key)
         elif self.overlay:
@@ -1210,32 +1275,22 @@ class HertixTUI:
         if key == ord("j"): DOWN = True
 
         if ESC or key == ord("q"):
-            self.overlay = "online_search" if ov == "dl_options" and self._download_from_online else None
-            self._download_from_online = False
+            self.overlay = self._download_return if ov == "dl_options" else None
+            self._download_return = None
+            if ov == "dl_options":
+                self.dl_draft = None
             return
 
         if ov == "dl_options" and self.dl_draft:
             opt = self.dl_draft
             media = opt["media"]
-            is_pl = bool(media.get("playlist"))
-            audio = bool(opt["audio"])
-
-            rows = ["format"]
-            if audio:
-                rows.extend(["audio_fmt", "quality"])
-            else:
-                rows.append("quality")
-            if is_pl and audio:
-                rows.append("create_pl")
-                if opt["createPlaylist"]:
-                    rows.append("pl_name")
-            if is_pl:
-                rows.append("auto_zip")
-            rows.append("start")
+            rows = download_option_rows(opt)
 
             if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
             if DOWN: self.ov_cursor = min(len(rows) - 1, self.ov_cursor + 1)
-            cur_row = rows[min(self.ov_cursor, len(rows) - 1)]
+            if key == curses.KEY_HOME: self.ov_cursor = 0
+            if key == curses.KEY_END: self.ov_cursor = len(rows) - 1
+            cur_row = rows[min(self.ov_cursor, len(rows) - 1)][0]
 
             if ENTER or LEFT or RIGHT:
                 step = -1 if LEFT else 1
@@ -1266,11 +1321,15 @@ class HertixTUI:
                         create_playlist=opt["createPlaylist"],
                         playlist_name=opt["playlistName"],
                         auto_zip=opt["autoZip"],
+                        install_to_library=opt["install"] and opt["audio"],
                     )
-                    self._status(f"Started download: {media.get('title', '')[:30]}")
+                    action = "install" if opt["install"] and opt["audio"] else "download"
+                    self._status(f"Queued {action}: {media.get('title', '')[:30]}")
                     self.overlay = None
                     self.dl_draft = None
-                    self._download_from_online = False
+                    if self._download_return == "youtube_playlist":
+                        self.youtube_playlist.open(None)
+                    self._download_return = None
                     self.tab = TAB_DOWNLOADS
             return
 
@@ -1490,8 +1549,10 @@ class HertixTUI:
             return
 
         # Global YouTube Search (y) & URL Download (u)
-        if key == ord("y"):
+        if key in (ord("y"), ord("Y")):
             self.overlay = "online_search"
+            if key == ord("Y"):
+                self.online.set_filter("playlists")
             self.online.editing = True
             self.online.caret = len(self.online.query)
             return
