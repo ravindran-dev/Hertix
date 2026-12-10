@@ -41,17 +41,18 @@ from .data import (
     scan_path,
 )
 from .downloader import (
-    SEARCH_FILTERS,
     DownloadManager,
     analyze_url,
-    search_youtube,
 )
 from .header import draw_header
 from .lyrics import LyricsFetcher
 from .mpris import Mpris
 from .now_playing import draw_now_playing
+from .online_search import OnlineSearch
 from .player import MpvIPC
 from .player_bar import draw_player_bar
+from .preview import Preview
+from .search_view import draw_online_search
 from .sidebar import QUICK_ACCESS_ITEMS, draw_sidebar
 from .theme import CP_GRAY, CP_SEARCH, C, safe_addstr
 from .views import (
@@ -98,13 +99,16 @@ class HertixTUI:
         self.status_exp   = 0.0
         self._quit        = False
 
-        # YouTube search & download options state
-        self.yt_query     = ""
-        self.yt_filter    = "songs"
-        self.yt_results   = []
-        self.yt_loading   = False
-        self.yt_error     = ""
-        self.dl_draft     = None
+        self.online = OnlineSearch()
+        self.online_hits = []
+        self.online_frame_key = None
+        self.online_frame_rows = ()
+        self.preview = None
+        self._preview_url = None
+        self._preview_due = None
+        self._preview_resume = None
+        self._download_from_online = False
+        self.dl_draft = None
 
         self._heard_ms    = 0.0
         self._counted_id  = ""
@@ -662,6 +666,10 @@ class HertixTUI:
     def _handle_media_keys(self):
         while not self.mpris.commands.empty():
             command, value = self.mpris.commands.get_nowait()
+            preview = self._online_playback()
+            if preview and self._preview_media_key(preview, command, value):
+                self._publish()
+                continue
             has = self.current_track() is not None
             if command == "quit":
                 self._quit = True
@@ -692,8 +700,43 @@ class HertixTUI:
                 self.mpv.set_speed(value)
             self._publish()
 
+    def _online_playback(self):
+        preview = self.preview
+        if self.overlay == "online_search" and preview and preview.active and not preview.muted:
+            return preview
+        return None
+
+    def _preview_media_key(self, preview, command, value):
+        if command == "playpause":
+            preview.toggle_pause()
+        elif command in ("pause", "play"):
+            preview.set_paused(command == "pause")
+        elif command == "stop":
+            preview.stop()
+            preview.state = "Preview stopped"
+            self._resume_library()
+        elif command in ("seek", "position"):
+            preview.seek(value, absolute=command == "position")
+        elif command == "volume":
+            self._set_volume(round(value * 100))
+            preview.set_volume(self.lib["volume"])
+        elif command not in ("next", "previous", "rate", "repeat", "shuffle"):
+            return False
+        return True
+
     def _publish(self):
         if not self.mpris.available:
+            return
+        preview, item = self._online_playback(), self.online.selected
+        if preview and item and preview.state != "Loading preview" and self._preview_url == item["url"]:
+            track = {"id": uuid.uuid5(uuid.NAMESPACE_URL, item["url"]).hex,
+                     "title": item["title"], "artist": item.get("channel", "")}
+            self.mpris.update(
+                status="Paused" if preview.paused else "Playing", track=track,
+                position=preview.position, duration=preview.duration or item.get("duration", 0),
+                volume=self.lib.get("volume", 80) / 100.0, repeat=0, shuffle=False,
+                rate=1.0, art="", navigable=False,
+            )
             return
         track = self.current_track()
         art = self.artwork.get_artwork_path(track) if track else None
@@ -703,7 +746,7 @@ class HertixTUI:
             duration=self.mpv.duration or ((track or {}).get("durationMs", 0) / 1000.0),
             volume=self.lib.get("volume", 80) / 100.0, repeat=self.lib["repeat"],
             shuffle=bool(self.lib["shuffle"]), rate=float(self.settings.get("speed", 1.0)),
-            art=pathlib.Path(art).resolve().as_uri() if art else "")
+            art=pathlib.Path(art).resolve().as_uri() if art else "", navigable=bool(track))
 
     # ── cloud (network on a worker thread, library edits on this one) ─────
 
@@ -787,28 +830,154 @@ class HertixTUI:
 
     # ── YouTube search & URL workflows ────────────────────────────────────
 
-    def _start_yt_search(self, query: str):
-        self.yt_query = query
-        self.yt_loading = True
-        self.yt_error = ""
-        self.yt_results = []
-        self.overlay = "yt_search"
-        self.ov_cursor = 0
+    def _resume_library(self):
+        if self._preview_resume is None:
+            return
+        engine, generation = self._preview_resume
+        self._preview_resume = None
+        if engine is self.mpv and engine._load_gen == generation and engine.paused and not engine.idle:
+            engine.set_pause(False)
 
-        kind = self.yt_filter
+    def _pause_library_for_preview(self):
+        self._cancel_fade()
+        if not self.mpv.paused and not self.mpv.idle:
+            self._preview_resume = (self.mpv, self.mpv._load_gen)
+            self.mpv.set_pause(True)
 
-        def _worker():
-            try:
-                res = search_youtube(query, kind)
-                self.yt_results = res
-            except Exception as e:
-                self.yt_error = str(e)
-            finally:
-                self.yt_loading = False
+    def _stop_preview(self):
+        if self.preview:
+            self.preview.stop()
+            self.preview = None
+        self._resume_library()
+        self._preview_url = None
+        self._preview_due = None
+        self.online_frame_key = None
+        self.online_frame_rows = ()
 
-        threading.Thread(target=_worker, daemon=True).start()
+    def _start_preview(self, full=False):
+        item = self.online.selected
+        if not item or item.get("playlist"):
+            return
+        self._stop_preview()
+        self._preview_url = item["url"]
+        volume = self.lib.get("volume", 80)
+        try:
+            self.preview = Preview(item["url"], volume, full=full, muted=not full)
+        except ValueError as exc:
+            self._status(str(exc))
+            return
+        if full:
+            self._pause_library_for_preview()
+
+    def _poll_online(self):
+        visible = self.overlay == "online_search"
+        self.online.poll(visible)
+        if not visible:
+            if self.preview or self._preview_due is not None:
+                self._stop_preview()
+            return
+        item = self.online.selected
+        url = item["url"] if item and not item.get("playlist") else None
+        if url != self._preview_url:
+            self._stop_preview()
+            if url:
+                self._preview_url = url
+                self._preview_due = time.monotonic() + 0.45
+        if self._preview_due is not None and time.monotonic() >= self._preview_due:
+            self._start_preview()
+        if self.preview:
+            self.preview.poll()
+            if not self.preview.active:
+                self._resume_library()
+
+    def _download_from_feed(self, item):
+        self._stop_preview()
+        self._open_dl_options(item)
+        self._download_from_online = True
+
+    def _key_online_search(self, key):
+        online = self.online
+        enter = key in (10, 13, curses.KEY_ENTER)
+        if key == 27:
+            self._stop_preview()
+            self.overlay = None
+            return
+        if key in (9, curses.KEY_BTAB):
+            online.editing = not online.editing
+            return
+        if key == 6 or not online.editing and key == ord("f"):
+            online.cycle_filter()
+            self._stop_preview()
+            return
+        if online.editing:
+            old = online.query
+            if enter or key == curses.KEY_DOWN:
+                if enter and online.error:
+                    online.schedule(immediate=True, retry=True)
+                elif enter and online.due is not None:
+                    online.due = time.monotonic()
+                online.editing = False
+            elif key in (curses.KEY_BACKSPACE, 127, 8):
+                online.edit("", delete_before=True)
+            elif key == curses.KEY_DC:
+                online.edit("", delete_after=True)
+            elif key == curses.KEY_LEFT:
+                online.caret = max(0, online.caret - 1)
+            elif key == curses.KEY_RIGHT:
+                online.caret = min(len(online.query), online.caret + 1)
+            elif key == curses.KEY_HOME or key == 1:
+                online.caret = 0
+            elif key == curses.KEY_END or key == 5:
+                online.caret = len(online.query)
+            elif isinstance(key, str) and key.isprintable():
+                online.edit(key)
+            elif isinstance(key, int) and 32 <= key <= 126:
+                online.edit(chr(key))
+            if online.query != old:
+                self._stop_preview()
+            return
+        item = online.selected
+        if key in (curses.KEY_UP, ord("k")):
+            if online.cursor == 0:
+                online.editing = True
+            else:
+                online.move(-1)
+        elif key in (curses.KEY_DOWN, ord("j")):
+            online.move(1)
+        elif key in (curses.KEY_PPAGE, curses.KEY_NPAGE):
+            online.move(-8 if key == curses.KEY_PPAGE else 8)
+        elif key in (curses.KEY_HOME, curses.KEY_END):
+            online.move(-len(online.results) if key == curses.KEY_HOME else len(online.results))
+        elif key in (ord("/"), ord("s")):
+            online.editing = True
+        elif enter and online.error:
+            online.schedule(immediate=True, retry=True)
+        elif item and (key == ord("d") or enter and item.get("playlist")):
+            self._download_from_feed(item)
+        elif item and not item.get("playlist"):
+            preview = self.preview if self._preview_url == item["url"] else None
+            if enter:
+                self._start_preview(full=True)
+            elif key == ord("m"):
+                if preview and preview.active:
+                    audible = preview.muted
+                    if audible:
+                        self._pause_library_for_preview()
+                    preview.set_muted(not audible)
+                    if not audible:
+                        self._resume_library()
+                else:
+                    self._start_preview(full=True)
+            elif key == ord(" "):
+                if preview and preview.active:
+                    preview.toggle_pause()
+                else:
+                    self._start_preview()
+            elif key in (curses.KEY_LEFT, curses.KEY_RIGHT) and preview and preview.active:
+                preview.seek(-5 if key == curses.KEY_LEFT else 5)
 
     def _open_dl_options(self, media: dict):
+        self._download_from_online = False
         audio = True
         self.dl_draft = {
             "media": media,
@@ -841,6 +1010,12 @@ class HertixTUI:
             safe_addstr(self.scr, 0, 0, "Terminal too small (need >= 46x14).")
             self.scr.refresh()
             self.artwork.sync_kitty(None)
+            return
+
+        if self.overlay == "online_search":
+            target = draw_online_search(self.scr, h, w, self)
+            self.scr.refresh()
+            self.artwork.sync_kitty(target)
             return
 
         now = time.time()
@@ -979,8 +1154,18 @@ class HertixTUI:
         if key == curses.KEY_MOUSE:
             # The wheel moves the cursor in whatever list is on screen.
             try:
-                state = curses.getmouse()[4]
+                _, x, y, _, state = curses.getmouse()
             except curses.error:
+                return
+            if self.overlay == "online_search" and state & curses.BUTTON1_CLICKED:
+                if y == 3:
+                    self.online.editing = True
+                    self.online.caret = len(self.online.query)
+                for first, past, left, right, index in self.online_hits:
+                    if first <= y < past and left <= x < right:
+                        self.online.editing = False
+                        self.online.cursor = index
+                        break
                 return
             if state & curses.BUTTON4_PRESSED:
                 key = curses.KEY_UP
@@ -988,7 +1173,9 @@ class HertixTUI:
                 key = curses.KEY_DOWN
             else:
                 return
-        if self.search_mode:
+        if self.overlay == "online_search":
+            self._key_online_search(key)
+        elif self.search_mode:
             self._key_search(key)
         elif self.overlay:
             self._key_overlay(key)
@@ -1023,42 +1210,8 @@ class HertixTUI:
         if key == ord("j"): DOWN = True
 
         if ESC or key == ord("q"):
-            self.overlay = None
-            return
-
-        if ov == "yt_search":
-            results = self.yt_results
-            if UP:   self.ov_cursor = max(0, self.ov_cursor - 1)
-            if DOWN: self.ov_cursor = min(max(0, len(results) - 1), self.ov_cursor + 1)
-            if key == ord("f"):
-                idx = (SEARCH_FILTERS.index(self.yt_filter) + 1) % len(SEARCH_FILTERS)
-                self.yt_filter = SEARCH_FILTERS[idx]
-                if self.yt_query:
-                    self._start_yt_search(self.yt_query)
-            elif key == ord("s"):
-                q = self._prompt("YouTube search query", initial=self.yt_query)
-                if q:
-                    self._start_yt_search(q)
-            elif key == ord("d") and results and self.ov_cursor < len(results):
-                res = results[self.ov_cursor]
-                self.dl.enqueue(
-                    res,
-                    audio=True,
-                    quality=str(self.settings.get("audioQuality", "320")),
-                    audio_format=str(self.settings.get("audioFormat", "mp3")),
-                    create_playlist=bool(self.settings.get("autoPlaylist", True)),
-                    playlist_name=res["title"],
-                    auto_zip=bool(self.settings.get("autoZip", False)),
-                )
-                self._status(f"Queued audio download: {res['title'][:30]}")
-                self.overlay = None
-                self.tab = TAB_DOWNLOADS
-            elif ENTER and results and self.ov_cursor < len(results):
-                res = results[self.ov_cursor]
-                if res.get("playlist"):
-                    self._analyze_and_open(res["url"])
-                else:
-                    self._open_dl_options(res)
+            self.overlay = "online_search" if ov == "dl_options" and self._download_from_online else None
+            self._download_from_online = False
             return
 
         if ov == "dl_options" and self.dl_draft:
@@ -1117,6 +1270,7 @@ class HertixTUI:
                     self._status(f"Started download: {media.get('title', '')[:30]}")
                     self.overlay = None
                     self.dl_draft = None
+                    self._download_from_online = False
                     self.tab = TAB_DOWNLOADS
             return
 
@@ -1337,9 +1491,9 @@ class HertixTUI:
 
         # Global YouTube Search (y) & URL Download (u)
         if key == ord("y"):
-            q = self._prompt("Search YouTube Music")
-            if q:
-                self._start_yt_search(q)
+            self.overlay = "online_search"
+            self.online.editing = True
+            self.online.caret = len(self.online.query)
             return
         if key == ord("u"):
             url = self._prompt("Paste YouTube video or playlist URL")
@@ -1823,7 +1977,8 @@ class HertixTUI:
         curses.noecho()
 
         self._apply_theme()
-        curses.mousemask(curses.BUTTON4_PRESSED | getattr(curses, "BUTTON5_PRESSED", 0x200000))
+        curses.mousemask(curses.BUTTON1_CLICKED | curses.BUTTON4_PRESSED
+                         | getattr(curses, "BUTTON5_PRESSED", 0x200000))
         if self.mpris.start():
             # Hertix speaks MPRIS itself; mpv's own plugin would show a second
             # player whose next/previous cannot see the queue.
@@ -1879,7 +2034,9 @@ class HertixTUI:
                     if isinstance(key, str):
                         if ord(key) > 126:
                             # Not a shortcut, but a real letter in a search.
-                            if self.search_mode and key.isprintable():
+                            if self.overlay == "online_search":
+                                self._key_online_search(key)
+                            elif self.search_mode and key.isprintable():
                                 self.search += key
                                 self.cursor = 0
                             continue
@@ -1888,6 +2045,7 @@ class HertixTUI:
                     if self._quit:
                         break
 
+                self._poll_online()
                 now = time.time()
                 if self._fade and now - last_draw >= 0.05:
                     self._step_fade()
@@ -1901,6 +2059,7 @@ class HertixTUI:
 
                 time.sleep(0.02)
         finally:
+            self._stop_preview()
             try:
                 pid_path.unlink(missing_ok=True)
             except OSError:

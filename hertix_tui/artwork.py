@@ -184,7 +184,7 @@ class ArtworkManager:
         key = (tid, y, x, h, w)
         if key == self._kitty_state:
             return
-        if self._kitty_state is not None:
+        if self._kitty_state is not None and (not isinstance(png_path, bytes) or self._kitty_state[1:] != key[1:]):
             self._kitty_delete()
         self._kitty_place(png_path, y, x, h, w)
         self._kitty_state = key
@@ -196,9 +196,9 @@ class ArtworkManager:
         except Exception:
             pass
 
-    def _kitty_place(self, png_path: pathlib.Path, y: int, x: int, h: int, w: int):
+    def _kitty_place(self, png_path, y: int, x: int, h: int, w: int):
         try:
-            raw = png_path.read_bytes()
+            raw = png_path if isinstance(png_path, bytes) else png_path.read_bytes()
             b64 = base64.standard_b64encode(raw)
             out = bytearray()
             out.extend(b"\x1b7")  # Save cursor

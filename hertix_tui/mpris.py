@@ -80,7 +80,8 @@ class Mpris:
         self.commands = queue.SimpleQueue()
         self.available = False
         self._state = {"status": "Stopped", "volume": 0.8, "repeat": 0, "shuffle": False,
-                       "rate": 1.0, "position": 0.0, "duration": 0.0, "track": None, "art": ""}
+                       "rate": 1.0, "position": 0.0, "duration": 0.0, "track": None,
+                       "art": "", "navigable": False}
         self._sent = {}
         self._conn = self._context = self._loop = None
 
@@ -131,7 +132,7 @@ class Mpris:
                 "Metadata": ("a{sv}", metadata(s)), "Volume": ("d", s["volume"]),
                 "Position": ("x", int(s["position"] * 1_000_000)),
                 "MinimumRate": ("d", 0.5), "MaximumRate": ("d", 2.0),
-                "CanGoNext": ("b", has), "CanGoPrevious": ("b", has), "CanPlay": ("b", has),
+                "CanGoNext": ("b", s["navigable"]), "CanGoPrevious": ("b", s["navigable"]), "CanPlay": ("b", has),
                 "CanPause": ("b", has), "CanSeek": ("b", has), "CanControl": ("b", True),
             }
         return GLib.Variant(*values[name])
@@ -171,13 +172,14 @@ class Mpris:
             "PlaybackStatus": s["status"], "LoopStatus": s["repeat"], "Shuffle": s["shuffle"],
             "Volume": s["volume"], "Rate": s["rate"],
             "Metadata": (s["track"] and s["track"]["id"], int(s["duration"]), s["art"]),
+            "CanGoNext": s["navigable"], "CanGoPrevious": s["navigable"],
         }
         changed = [k for k, v in keys.items() if self._sent.get(k) != v]
         if not changed:
             return
         self._sent = keys
         if "Metadata" in changed:
-            changed += ["CanGoNext", "CanGoPrevious", "CanPlay", "CanPause", "CanSeek"]
+            changed += ["CanPlay", "CanPause", "CanSeek"]
 
         def emit():
             body = {name: self._property(PLAYER, name) for name in changed}

@@ -202,7 +202,7 @@ def _ytm_search_http(query: str, kind: str = "songs") -> list:
     return _parse_ytm_results(data, kind)
 
 
-def _ytdlp_search_fallback(query: str, limit: int = 12) -> list:
+def _search_youtube_videos(query: str, limit: int = 12) -> list:
     r = subprocess.run(
         ["yt-dlp", "--ignore-config", "--flat-playlist", "--dump-single-json",
          f"ytsearch{limit}:{query}"],
@@ -240,13 +240,19 @@ def search_youtube(query: str, kind: str = "songs") -> list:
     clean = re.sub(r"\s+", " ", query.strip())[:100]
     if len(clean) < 2:
         raise ValueError("Enter at least 2 characters to search.")
+    if kind == "videos":
+        try:
+            return _search_youtube_videos(clean)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            return _ytm_search_http(clean, kind)
     try:
         res = _ytm_search_http(clean, kind)
-        if res:
+        if res or kind == "playlists":
             return res
-    except Exception:
-        pass
-    return _ytdlp_search_fallback(clean)
+    except (OSError, ValueError):
+        if kind == "playlists":
+            raise
+    return _search_youtube_videos(clean)
 
 
 def analyze_url(raw_url: str) -> dict:

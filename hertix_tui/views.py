@@ -145,7 +145,7 @@ def draw_downloads_view(scr, y: int, x: int, h: int, w: int, app):
 
     if not jobs:
         safe_addstr(scr, iy + 1, ix, "No downloads yet.", C(CP_WHITE) | curses.A_BOLD)
-        safe_addstr(scr, iy + 2, ix, "Press [y] to search YouTube Music, or [u] to paste a YouTube video/playlist URL.", C(CP_PINK))
+        safe_addstr(scr, iy + 2, ix, "Press [y] for live YouTube search, or [u] to paste a video or playlist URL.", C(CP_PINK))
         return
 
     app.dl_cursor = max(0, min(app.dl_cursor, len(jobs) - 1))
@@ -661,47 +661,7 @@ def draw_overlay(scr, h: int, w: int, app):
     elif ov == "playlist_pick": _ov_playlist_pick(scr, h, w, app)
     elif ov == "track_actions": _ov_track_actions(scr, h, w, app)
     elif ov == "queue_actions": _ov_queue_actions(scr, h, w, app)
-    elif ov == "yt_search":     _ov_yt_search(scr, h, w, app)
     elif ov == "dl_options":    _ov_dl_options(scr, h, w, app)
-
-
-def _ov_yt_search(scr, h, w, app):
-    bh = min(h - 2, 24)
-    bw = min(w - 4, 86)
-    f_label = app.yt_filter.upper()
-    title = f"YouTube Search: {app.yt_query} [{f_label}]"
-    iy, ix, iw, ih = _modal_box(scr, h, w, bh, bw, title)
-
-    hint = "[Enter] Download Options  [d] Quick Audio DL  [f] Filter (Songs/Videos/PL/All)  [s] New Query  [Esc] Close"
-    safe_addstr(scr, iy, ix, hint[:iw], C(CP_GRAY))
-    iy += 1
-    ih -= 1
-
-    if app.yt_loading:
-        safe_addstr(scr, iy + 1, ix, "Searching YouTube...", C(CP_PINK) | curses.A_BOLD)
-        return
-    if app.yt_error:
-        safe_addstr(scr, iy + 1, ix, f"Error: {app.yt_error}"[:iw], C(CP_ERR))
-        return
-    results = app.yt_results
-    if not results:
-        safe_addstr(scr, iy + 1, ix, "No results found. Press [s] to search again or [f] to switch filter.", C(CP_GRAY))
-        return
-
-    app.ov_cursor = max(0, min(app.ov_cursor, len(results) - 1))
-    scroll = max(0, app.ov_cursor - ih + 2)
-    for row, res in enumerate(results[scroll:scroll + ih]):
-        ri = scroll + row
-        is_sel = ri == app.ov_cursor
-        tag = "PL" if res.get("type") == "playlist" else ("VID" if app.yt_filter == "videos" else "YT")
-        dur = fmt_dur(res.get("duration", 0)) if res.get("duration") else "--:--"
-        ch_w = min(20, max(8, iw // 4))
-        t_w = max(10, iw - ch_w - 16)
-        line = f" [{tag:<3}] {res['title'][:t_w]:<{t_w}} {res['channel'][:ch_w]:<{ch_w}} {dur}"
-        if is_sel:
-            safe_addstr(scr, iy + row, ix, line[:iw].ljust(iw), C(CP_SEL) | curses.A_BOLD)
-        else:
-            safe_addstr(scr, iy + row, ix, line[:iw], C(CP_WHITE))
 
 
 def _ov_dl_options(scr, h, w, app):
@@ -735,7 +695,8 @@ def _ov_dl_options(scr, h, w, app):
     safe_addstr(scr, iy, ix, media.get("title", "YouTube Media")[:iw], C(CP_PINK) | curses.A_BOLD)
     meta = media.get("channel", "")
     if is_pl:
-        meta += f"  •  Playlist ({media.get('count', len(media.get('entries', [])))} items)"
+        count = media.get("count") or len(media.get("entries", []))
+        meta += f"  •  Playlist ({count} items)" if count else "  •  Playlist"
     elif media.get("duration"):
         meta += f"  •  {fmt_dur(media['duration'])}"
     safe_addstr(scr, iy + 1, ix, meta[:iw], C(CP_GRAY))
@@ -764,7 +725,7 @@ def _ov_help(scr, h, w, app):
         ("Backspace / Left",      "Go back / clear search"),
         ("", ""),
         ("YOUTUBE & DOWNLOADS", ""),
-        ("y",       "Search YouTube Music (Songs, Videos, Playlists)"),
+        ("y",       "Live YouTube search and media previews"),
         ("u",       "Download or analyze a YouTube URL (video or playlist)"),
         ("Space",   "Pause / Resume selected download (Downloads tab)"),
         ("r / c",   "Retry / Cancel download (Downloads tab)"),

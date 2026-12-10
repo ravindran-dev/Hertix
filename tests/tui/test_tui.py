@@ -6,6 +6,8 @@ import pathlib
 import random
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import uuid
 from unittest import mock
@@ -17,6 +19,7 @@ os.environ.update(HOME=_HOME, XDG_CONFIG_HOME=f"{_HOME}/.config")
 
 from hertix_tui import backup, cloudsync, crossfade, data, lyrics, theme  # noqa: E402
 from hertix_tui.app import HertixTUI  # noqa: E402
+from hertix_tui.online_search import OnlineSearch  # noqa: E402
 
 
 def song(tid, title, artist="Anirudh", seconds=200, **extra):
@@ -26,6 +29,60 @@ def song(tid, title, artist="Anirudh", seconds=200, **extra):
 
 def library(*tracks):
     return {**data.empty_library(), "tracks": list(tracks)}
+
+
+class OnlineFeed(unittest.TestCase):
+    def test_debounce_and_late_response(self):
+        now = 0
+        first_started = threading.Event()
+        finish_first = threading.Event()
+        requests = []
+
+        def search(query, kind):
+            requests.append((query, kind))
+            if query == "first":
+                first_started.set()
+                finish_first.wait(2)
+            return [{"title": query}]
+
+        def poll_until(predicate):
+            deadline = time.monotonic() + 2
+            while not predicate() and time.monotonic() < deadline:
+                feed.poll()
+                time.sleep(0.005)
+            self.assertTrue(predicate())
+
+        feed = OnlineSearch(search, clock=lambda: now)
+        feed.edit("fi")
+        now = 0.2
+        feed.edit("rst")
+        feed.poll()
+        self.assertEqual(requests, [])
+        now = 1
+        feed.poll()
+        self.assertTrue(first_started.wait(1))
+        feed.query = "second"
+        feed.schedule(immediate=True)
+        try:
+            poll_until(lambda: feed.selected == {"title": "second"})
+        finally:
+            finish_first.set()
+        poll_until(lambda: not feed._active)
+        self.assertEqual(feed.selected, {"title": "second"})
+        self.assertEqual(requests, [("first", "videos"), ("second", "videos")])
+
+    def test_online_transport_pause_leaves_library_paused_until_preview_stops(self):
+        app = HertixTUI(mock.Mock())
+        app.mpv = mock.Mock(paused=False, idle=False, _load_gen=3)
+        app.mpv.set_pause.side_effect = lambda paused: setattr(app.mpv, "paused", paused)
+        preview = mock.Mock()
+        app._pause_library_for_preview()
+        app._preview_media_key(preview, "pause", None)
+        preview.set_paused.assert_called_once_with(True)
+        self.assertTrue(app.mpv.paused)
+        app._preview_media_key(preview, "stop", None)
+        preview.stop.assert_called_once()
+        self.assertFalse(app.mpv.paused)
 
 
 class Themes(unittest.TestCase):
