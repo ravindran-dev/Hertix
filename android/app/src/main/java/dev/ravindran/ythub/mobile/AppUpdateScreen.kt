@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -41,15 +42,15 @@ internal fun AppUpdateCheckerScreen() {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Filled.SystemUpdate, null, tint = MaterialTheme.colorScheme.primary)
                     Column {
-                        Text("Software Update", style = MaterialTheme.typography.titleLarge)
+                        Text(stringResource(R.string.ui_software_update), style = MaterialTheme.typography.titleLarge)
                         Text("Hertix ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 when {
-                    checking -> Text("Checking GitHub Releases…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    checking -> Text(stringResource(R.string.ui_checking_github_releases), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
-                    result == AppUpdateStatus.NoStableRelease -> Text("No stable release has been published yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    result == AppUpdateStatus.UpToDate -> Text("You're up to date.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    result == AppUpdateStatus.NoStableRelease -> Text(stringResource(R.string.ui_no_stable_release_has_been_published_yet), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    result == AppUpdateStatus.UpToDate -> Text(stringResource(R.string.ui_you_re_up_to_date), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     result is AppUpdateStatus.Available -> Text("Hertix ${(result as AppUpdateStatus.Available).release.versionName} is ready to download.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 (result as? AppUpdateStatus.Available)?.let { UpdateReleaseActions(it.release) }
@@ -81,11 +82,11 @@ internal fun AppUpdateAvailableDialog(release: YTHubRelease, onRemindLater: () -
         ) {
             Column(Modifier.fillMaxWidth().heightIn(max = panelMaxHeight).padding(horizontal = 18.dp, vertical = 15.dp)) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Software Update", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.ui_software_update), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text("Hertix ${release.versionName} is available to download.", Modifier.padding(top = 7.dp), style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
                 HorizontalDivider(Modifier.padding(top = 14.dp, bottom = 11.dp), color = Color.White.copy(alpha = .18f))
-                Text("What’s new", Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.ui_what_s_new), Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (hasNotes) Column(Modifier.fillMaxWidth().heightIn(max = minOf(height * .28f, 220.dp)).verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 10.dp)) {
                     Text(notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                 } else Box(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.TopStart) {
@@ -95,7 +96,7 @@ internal fun AppUpdateAvailableDialog(release: YTHubRelease, onRemindLater: () -
                 UpdateReleaseActions(release, showNotes = false)
                 HorizontalDivider(color = Color.White.copy(alpha = .14f))
                 TextButton(onClick = onRemindLater, modifier = Modifier.fillMaxWidth().height(44.dp), contentPadding = PaddingValues(0.dp)) {
-                    Text("Remind Me Later", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                    Text(stringResource(R.string.ui_remind_me_later), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }

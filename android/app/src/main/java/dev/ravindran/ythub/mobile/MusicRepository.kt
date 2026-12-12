@@ -74,14 +74,16 @@ object MusicRepository {
     }
     internal fun editLocal(change: (MusicState) -> MusicState) = localUpdate(change)
     fun favorite(id: String) = localUpdate { it.copy(favorites = if (id in it.favorites) it.favorites - id else it.favorites + id) }
-    fun remove(ids: Set<String>) = localUpdate { it.copy(tracks = it.tracks.filterNot { track -> track.id in ids }, hidden = it.hidden + ids, favorites = it.favorites - ids,
+    fun remove(ids: Set<String>) { MusicPlayback.drop(ids); removeEntries(ids) }
+    private fun removeEntries(ids: Set<String>) = localUpdate { it.copy(tracks = it.tracks.filterNot { track -> track.id in ids }, hidden = it.hidden + ids, favorites = it.favorites - ids,
         playlists = it.playlists.map { p -> p.copy(tracks = p.tracks.filterNot { id -> id in ids }) }) }
     fun playlist(name: String, ids: List<String>, id: String? = null) {
         require(name.isNotBlank()) { "Enter a playlist name" }
         localUpdate { state ->
             val p = state.playlists.find { it.id == id }?.copy(name = name.trim(), tracks = ids)
                 ?: LocalPlaylist(id = id ?: UUID.randomUUID().toString(), name = name.trim(), tracks = ids)
-            state.copy(playlists = state.playlists.filterNot { it.id == p.id } + p)
+            // Replace in place: editing a playlist must not move it to the end of the list.
+            state.copy(playlists = if (state.playlists.any { it.id == p.id }) state.playlists.map { if (it.id == p.id) p else it } else state.playlists + p)
         }
     }
     fun restoreLibrary(restored: MusicState) = localUpdate { current ->
@@ -89,9 +91,20 @@ object MusicRepository {
             playlists = current.playlists.filterNot { p -> restored.playlists.any { it.id == p.id } } + restored.playlists,
             favorites = current.favorites + restored.favorites)
     }
+    /** Moves one entry of a playlist; positions index the stored track list. */
+    fun moveInPlaylist(id: String, from: Int, to: Int) = localUpdate { state -> state.copy(playlists = state.playlists.map { p ->
+        if (p.id != id || from !in p.tracks.indices || to !in p.tracks.indices) p
+        else p.copy(tracks = p.tracks.toMutableList().apply { add(to, removeAt(from)) })
+    }) }
     fun deletePlaylist(id: String) = localUpdate { it.copy(playlists = it.playlists.filterNot { p -> p.id == id }) }
     fun addToPlaylist(id: String, tracks: List<String>) = localUpdate { it.copy(playlists = it.playlists.map { p -> if (p.id == id) p.copy(tracks = p.tracks + tracks.filterNot { t -> t in p.tracks }) else p }) }
-    fun played(id: String) = update { val previous = it.history[id] ?: PlayRecord(); it.copy(history = it.history + (id to PlayRecord(previous.count + 1, System.currentTimeMillis()))) }
+    fun played(id: String) = update { val previous = it.history[id] ?: PlayRecord(); it.copy(history = it.history + (id to previous.copy(count = previous.count + 1, lastPlayed = System.currentTimeMillis()))) }
+    fun skipped(id: String) = update { val previous = it.history[id] ?: PlayRecord(); it.copy(history = it.history + (id to previous.copy(skips = previous.skips + 1))) }
+    fun listened(id: String, ms: Long) = update { it.copy(listening = ListeningStats.add(it.listening, java.time.LocalDate.now(), id, ms)) }
+    fun lyricOffset(id: String, offsetMs: Long) = update {
+        val value = offsetMs.coerceIn(-30_000, 30_000)
+        it.copy(lyricOffsets = if (value == 0L) it.lyricOffsets - id else it.lyricOffsets + (id to value))
+    }
     fun exists(uri: String): Boolean = runCatching { context.contentResolver.openAssetFileDescriptor(Uri.parse(uri), "r")?.use { true } ?: false }.getOrDefault(false)
     private fun fetchArtwork(id: String, source: String): String {
         if (source.isBlank()) return ""
@@ -280,6 +293,27 @@ object MusicRepository {
             if (track.id == id && (track.lyrics.isBlank() || (replacementIsSynced && parseLyrics(track.lyrics).isEmpty()))) track.copy(lyrics = text)
             else track
         }) }
+    }
+    /** Reflects a saved tag edit; identity, history and playlist membership are unchanged. */
+    internal fun tagsEdited(track: LocalTrack, edit: TagEdit) {
+        val art = edit.cover?.let { bytes ->
+            // A new name, so image caches cannot keep showing the old cover.
+            File(root, "artwork/${track.id}-${System.currentTimeMillis()}.jpg").apply { parentFile?.mkdirs(); writeBytes(bytes) }.absolutePath
+        }
+        update { state -> state.copy(tracks = state.tracks.map { t ->
+            if (t.id != track.id) t else t.copy(
+                title = edit.title?.trim()?.ifBlank { t.filename.substringBeforeLast('.') } ?: t.title,
+                artist = edit.artist?.trim()?.ifBlank { "Unknown artist" } ?: t.artist,
+                album = edit.album?.trim()?.ifBlank { "Unknown album" } ?: t.album,
+                artwork = art ?: t.artwork,
+                bytes = MusicFileAccess.size(context, t.uri).takeIf { it > 0 } ?: t.bytes,
+            )
+        }) }
+    }
+    /** Keep one copy of a duplicate set: playlists and favorites move to it before the others go. */
+    internal fun resolveDuplicates(keep: String, drop: Set<String>) {
+        update { DuplicateFinder.replaceReferences(it, keep, drop) }
+        remove(drop)
     }
     /** Each import gets an isolated private directory; no existing destination is overwritten. */
     suspend fun extractPlaylist(uri: Uri, name: String) = withContext(Dispatchers.IO) { scanLock.withLock {

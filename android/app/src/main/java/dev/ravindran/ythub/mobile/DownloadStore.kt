@@ -58,6 +58,9 @@ object DownloadStore {
         _prefs.value = runCatching { gson.fromJson(stored, Preferences::class.java) }.getOrNull() ?: Preferences()
         val loaded = runCatching {
             gson.fromJson<List<DownloadItem>>(historyFile.readText(), object : TypeToken<List<DownloadItem>>() {}.type)
+        }.onFailure {
+            // Keep an unreadable history: the next save would otherwise replace it with an empty list.
+            if (historyFile.isFile && historyFile.length() > 0) runCatching { historyFile.copyTo(File(historyFile.path + ".corrupt-" + System.currentTimeMillis())) }
         }.getOrNull().orEmpty()
         val recovered = DownloadRecoveryRules.recoverOnStartup(loaded)
         _items.value = recovered

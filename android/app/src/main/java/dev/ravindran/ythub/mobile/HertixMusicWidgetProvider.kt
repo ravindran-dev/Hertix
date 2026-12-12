@@ -22,6 +22,11 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class WidgetDisplayState(
     val trackId: String,
@@ -44,7 +49,7 @@ internal object WidgetStateResolver {
                 album = activeTrack.album,
                 artworkPath = activeTrack.artwork,
                 playing = snapshot.playing,
-                hasQueue = snapshot.queue.isNotEmpty() || true
+                hasQueue = true
             )
         }
         val (queue, index) = MusicRules.restore(saved.queue, saved.queueIndex, saved.tracks)
@@ -77,6 +82,17 @@ internal object WidgetStateResolver {
 class HertixMusicWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         updateWidgets(context, appWidgetManager, appWidgetIds, currentDisplayState())
+        refreshWhenLibraryLoads(context)
+    }
+
+    /** At boot the library is still loading, which would leave the widget empty until something plays. */
+    private fun refreshWhenLibraryLoads(context: Context) {
+        if (MusicRepository.ready.value) return
+        val pending = goAsync() ?: return
+        CoroutineScope(Dispatchers.Main).launch {
+            try { withTimeoutOrNull(8_000) { MusicRepository.ready.first { it } }; refreshAll(context.applicationContext) }
+            finally { pending.finish() }
+        }
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
@@ -103,6 +119,7 @@ class HertixMusicWidgetProvider : AppWidgetProvider() {
             }
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 refreshAll(context)
+                refreshWhenLibraryLoads(context)
             }
         }
     }

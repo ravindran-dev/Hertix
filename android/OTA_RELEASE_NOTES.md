@@ -1,3 +1,24 @@
+Hertix 1.0.27
+
+New
+- Your 2026 recap: a card on Home that updates until 31 December, plus a December celebration when you open the app. It reads the play history already on your phone.
+- Analytics page with All time, Week, Month and Year views, and an animated recap you can download or share as an image. Listening time is counted from this update on.
+- Drag songs into your own order inside playlists.
+- 10-band equalizer with saved presets (Android 9 and newer), skip silence and ReplayGain.
+- Duplicate and cleanup finder, and an MP3 song info editor.
+- Smart playlists, Android Auto and Bluetooth browsing, voice "play" requests and app shortcuts.
+- Share playlists as a QR code or link, share a few lyric lines, and adjust lyric timing.
+- Quick Settings tile, optional copied-link detection (off by default) and partial Tamil language support.
+
+Fixed
+- Home-screen widget buttons no longer crash the app.
+- Crossfade no longer restarts the incoming song.
+- Queue order, drag reordering and jumping to a queued song work with shuffle on.
+- One rejected sync change no longer blocks the changes queued behind it.
+- An unreadable download history is kept aside instead of being overwritten.
+
+Your library, playlists, favorites and play history are kept.
+
 Hertix 1.0.25
 
 - Add adaptive HERTIX home-screen music widget (compact and expanded layouts) with artwork, track/artist info, play/pause/previous/next controls, and cold-start playback recovery.

@@ -10,6 +10,12 @@ Hertix checks the latest stable release in the existing `ravindran-dev/Hertix` r
 4. Also configure the public client settings `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. The release workflow fails before building if either is absent; without them, account and cloud-sync functionality is compiled out of the application configuration.
 5. Push a tag matching the version, such as `v1.0.21`. `.github/workflows/android-release.yml` builds and publishes a Hertix-named APK asset. The in-app checker reads the stable release API and selects the APK asset.
 
+## v1.0.27
+
+- Upgrades from 1.0.25/1.0.26 keep the library and play history. New fields are filled with defaults on first read.
+- The 2026 recap and the All time view are built from existing play counts. Listening time is recorded only from this version.
+- New runtime dependency: `com.google.zxing:core` (QR codes, no permissions).
+
 ## v1.0.25
 
 - Add adaptive HERTIX home-screen music widget (`AppWidgetProvider` + `RemoteViews`) synced to `MusicPlaybackService` and `MediaSession`.

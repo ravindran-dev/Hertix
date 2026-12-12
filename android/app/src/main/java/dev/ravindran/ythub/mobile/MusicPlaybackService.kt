@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.BassBoost
-import android.media.audiofx.Equalizer
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -21,10 +20,17 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** The service owns the sole engine; UI and system controls share its MediaSession. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class MusicPlaybackService : MediaSessionService() {
+class MusicPlaybackService : MediaLibraryService() {
     private lateinit var activeDeck: ExoPlayer
     private var standbyDeck: ExoPlayer? = null
-    private var session: MediaSession? = null
+    private var session: MediaLibrarySession? = null
+    private var queueReplaced = false
+    private var replayVolume = 1f
+    private var fadeInVolume = 1f
+    private var failedInARow = 0
+    private var unsavedId = ""
+    private var unsavedMs = 0L
+    private var lastTickAt = 0L
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val crossfade = CrossfadeController()
@@ -33,7 +39,7 @@ class MusicPlaybackService : MediaSessionService() {
     private var lastSaved = 0L
     private var counted = ""
     private var heardMs = 0L
-    private var eq: Equalizer? = null
+    private var eq: ToneControl? = null
     private var bass: BassBoost? = null
     private val fadeTick = object : Runnable {
         override fun run() {
@@ -46,8 +52,8 @@ class MusicPlaybackService : MediaSessionService() {
             }
             val progress = crossfade.progress(now)
             val (outGain, inGain) = CrossfadeRules.equalPowerGains(progress)
-            activeDeck.volume = outGain
-            standbyDeck?.volume = inGain
+            activeDeck.volume = outGain * replayVolume
+            standbyDeck?.volume = inGain * fadeInVolume
             if (progress >= 1f) {
                 completeCrossfade()
             } else {
@@ -55,6 +61,7 @@ class MusicPlaybackService : MediaSessionService() {
             }
         }
     }
+    private val startFade = Runnable { evaluateCrossfade(SystemClock.elapsedRealtime()) }
     private val tick = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
@@ -62,8 +69,14 @@ class MusicPlaybackService : MediaSessionService() {
             if (activeDeck.isPlaying) {
                 heardMs += 500
                 val id = activeDeck.currentMediaItem?.mediaId.orEmpty()
-                if (id != counted && heardMs >= 5000) { MusicRepository.played(id); counted = id }
+                val half = activeDeck.duration.takeIf { it > 0 }?.div(2) ?: 5000L
+                if (id != counted && heardMs >= minOf(5000L, half)) { MusicRepository.played(id); counted = id }
             }
+            // Real elapsed time, written in ten-second steps.
+            val playingId = if (activeDeck.isPlaying) activeDeck.currentMediaItem?.mediaId.orEmpty() else ""
+            if (playingId != unsavedId || unsavedMs >= 10_000) flushListening()
+            if (playingId.isNotEmpty() && lastTickAt > 0) unsavedMs += (now - lastTickAt).coerceIn(0, 1_000)
+            unsavedId = playingId; lastTickAt = now
             evaluateCrossfade(now)
             MusicPlayback.publish(activeDeck, eq, bass)
             if (now - lastSaved >= 5000) { save(); lastSaved = now }
@@ -87,6 +100,9 @@ class MusicPlaybackService : MediaSessionService() {
             if (deck !== activeDeck) return
             MusicPlayback.lastPlayIntent = "$playWhenReady reason=$reason settings=${MusicRepository.state.value.settings} timer=${MusicPlayback.sleepMode}"
             android.util.Log.d("YTHubPlayback", MusicPlayback.lastPlayIntent)
+            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && MusicPlayback.sleepMode == "End of track") {
+                MusicPlayback.cancelTimer(); updatePauseAtEnd()
+            }
             if (!playWhenReady && crossfade.phase == CrossfadePhase.FADING) {
                 crossfade.pause(SystemClock.elapsedRealtime())
                 standbyDeck?.pause()
@@ -102,17 +118,24 @@ class MusicPlaybackService : MediaSessionService() {
         }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (deck !== activeDeck) return
+            // If the outgoing file ended slightly early, hand over instead of restarting the incoming one.
+            if (crossfade.phase == CrossfadePhase.FADING && (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)) {
+                completeCrossfade(); return
+            }
             cancelCrossfade(false)
             heardMs = 0; counted = ""
-            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
-                if (MusicPlayback.sleepMode == "End of track" || !MusicRepository.state.value.settings.autoNext) {
-                    activeDeck.pause(); MusicPlayback.cancelTimer()
-                }
-            }
+            applyReplayGain()
             save()
         }
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             if (deck !== activeDeck) return
+            // Moving forward to the next track before half of this one was heard is a skip.
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItemIndex != newPosition.mediaItemIndex &&
+                newPosition.mediaItemIndex == activeDeck.currentTimeline.getNextWindowIndex(oldPosition.mediaItemIndex, Player.REPEAT_MODE_ALL, activeDeck.shuffleModeEnabled)) {
+                val id = oldPosition.mediaItem?.mediaId.orEmpty()
+                val length = MusicRepository.state.value.tracks.firstOrNull { it.id == id }?.durationMs ?: 0
+                if (length > 0 && oldPosition.positionMs < minOf(length / 2, 30_000L)) MusicRepository.skipped(id)
+            }
             if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT || reason == Player.DISCONTINUITY_REASON_REMOVE || reason == Player.DISCONTINUITY_REASON_SKIP) {
                 cancelCrossfade(false)
             }
@@ -122,10 +145,20 @@ class MusicPlaybackService : MediaSessionService() {
         }
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             if (deck !== activeDeck) return
-            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) cancelCrossfade(false)
+            if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) return
+            cancelCrossfade(false)
+            if (queueReplaced && !timeline.isEmpty) { queueReplaced = false; if (activeDeck.shuffleModeEnabled) startShuffleHere() }
         }
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            if (deck !== activeDeck) return
+            cancelCrossfade(false)
+            if (shuffleModeEnabled) startShuffleHere()
+        }
+        override fun onRepeatModeChanged(repeatMode: Int) { if (deck === activeDeck) cancelCrossfade(false) }
+        override fun onTracksChanged(tracks: Tracks) { if (deck === activeDeck) applyReplayGain() }
         override fun onPlaybackStateChanged(state: Int) {
             if (deck !== activeDeck) return
+            if (state == Player.STATE_READY) failedInARow = 0
             if (state == Player.STATE_ENDED && MusicPlayback.sleepMode in listOf("End of playlist", "End of track")) { activeDeck.pause(); MusicPlayback.cancelTimer() }
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -154,7 +187,12 @@ class MusicPlaybackService : MediaSessionService() {
             }
             cancelCrossfade(false)
             MusicPlayback.lastPlaybackError = "Cannot play this file: ${error.localizedMessage}"
-            MusicPlayback.error.value = "Cannot play this file: ${error.localizedMessage}. Rescan the library to check access."
+            val title = activeDeck.currentMediaItem?.mediaMetadata?.title ?: "this file"
+            // One broken file must not end the listening session; give up after a few in a row.
+            if (MusicRepository.state.value.settings.autoNext && activeDeck.hasNextMediaItem() && ++failedInARow <= 5) {
+                MusicPlayback.error.value = "Skipped “$title”: it cannot be played."
+                activeDeck.seekToNextMediaItem(); activeDeck.prepare()
+            } else MusicPlayback.error.value = "Cannot play “$title”: ${error.localizedMessage}. Rescan the library to check access."
             save()
         }
     }
@@ -162,7 +200,7 @@ class MusicPlaybackService : MediaSessionService() {
     private fun attachEffects(audioSessionId: Int) {
         releaseEffects()
         if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-            eq = runCatching { Equalizer(0, audioSessionId) }.getOrNull()
+            eq = ToneControl.create(audioSessionId)
             bass = runCatching { BassBoost(0, audioSessionId) }.getOrNull()
             applySettings()
         }
@@ -179,7 +217,7 @@ class MusicPlaybackService : MediaSessionService() {
             }
         setMediaNotificationProvider(notificationProvider)
         activeDeck = buildDeck(handleAudioFocus = true)
-        session = MediaSession.Builder(this, activeDeck)
+        session = MediaLibrarySession.Builder(this, activeDeck, LibraryCallback(this))
             .setSessionActivity(
                 PendingIntent.getActivity(
                     this,
@@ -189,6 +227,9 @@ class MusicPlaybackService : MediaSessionService() {
                 )
             )
             .build()
+        // Register now so notifications and foreground state work even without a connected controller.
+        session?.let(::addSession)
+        MusicPlayback.engine = this
         MusicPlayback.engineSettings = { applySettings() }
         scope.launch {
         MusicRepository.ready.first { it }
@@ -212,9 +253,29 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         if (action in listOf(HertixMusicWidgetProvider.ACTION_TOGGLE, HertixMusicWidgetProvider.ACTION_NEXT, HertixMusicWidgetProvider.ACTION_PREV)) {
+            enterForeground()
             if (restored) handleWidgetAction(action!!) else pendingWidgetAction = action
         }
         return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun enterForeground() {
+        getSystemService(android.app.NotificationManager::class.java).createNotificationChannel(
+            android.app.NotificationChannel("playback", getString(R.string.playback_channel_name), android.app.NotificationManager.IMPORTANCE_LOW))
+        val notification = androidx.core.app.NotificationCompat.Builder(this, "playback")
+            .setSmallIcon(R.drawable.hertix_notification).setContentTitle("Hertix").setOnlyAlertOnce(true).build()
+        runCatching {
+            androidx.core.app.ServiceCompat.startForeground(this, 8, notification,
+                if (android.os.Build.VERSION.SDK_INT >= 29) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
+        }.onFailure { android.util.Log.w("YTHubPlayback", "Could not enter foreground", it) }
+    }
+
+    /** Hands the placeholder back to Media3, or removes it when there is nothing to show. */
+    private fun settleForeground() {
+        val current = session ?: return
+        if (activeDeck.mediaItemCount == 0) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return }
+        if (!activeDeck.playWhenReady) stopForeground(STOP_FOREGROUND_DETACH)
+        onUpdateNotification(current, activeDeck.playWhenReady)
     }
 
     private fun handleWidgetAction(action: String) {
@@ -250,20 +311,19 @@ class MusicPlaybackService : MediaSessionService() {
         }
         MusicPlayback.publish(activeDeck, eq, bass)
         HertixMusicWidgetProvider.requestUpdate(this, MusicPlayback.state.value)
+        settleForeground()
     }
     private fun applySettings() {
         val settings = MusicRepository.state.value.settings
         activeDeck.setPlaybackSpeed(settings.speed)
         standbyDeck?.setPlaybackSpeed(settings.speed)
+        activeDeck.skipSilenceEnabled = settings.skipSilence
+        standbyDeck?.skipSilenceEnabled = settings.skipSilence
+        updatePauseAtEnd()
+        applyReplayGain()
         if (CrossfadeRules.clampSeconds(settings.crossfadeSeconds) == 0) cancelCrossfade(releaseStandby = true)
         runCatching {
-            eq?.let { effect ->
-                check(effect.setEnabled(settings.equalizer) == android.media.audiofx.AudioEffect.SUCCESS) { "Equalizer could not be enabled on this output" }
-                val preset = (0 until effect.numberOfPresets.toInt()).firstOrNull { effect.getPresetName(it.toShort()).equals(settings.preset, true) }
-                if (settings.preset == "Flat") (0 until effect.numberOfBands.toInt()).forEach { effect.setBandLevel(it.toShort(), 0) }
-                else if (preset != null) effect.usePreset(preset.toShort())
-                else if (settings.preset == "Custom") settings.bands.take(effect.numberOfBands.toInt()).forEachIndexed { i, level -> effect.setBandLevel(i.toShort(), level.coerceIn(effect.bandLevelRange[0].toInt(), effect.bandLevelRange[1].toInt()).toShort()) }
-            }
+            eq?.apply(settings)
             bass?.let { check(it.setEnabled(settings.bass > 0) == android.media.audiofx.AudioEffect.SUCCESS) { "Bass boost is unavailable on this output" }; if (it.strengthSupported) it.setStrength(settings.bass.coerceIn(0, 1000).toShort()) }
         }.onFailure { releaseEffects(); MusicPlayback.error.value = "Audio effect unavailable: ${it.message}" }
     }
@@ -273,7 +333,7 @@ class MusicPlaybackService : MediaSessionService() {
         val requestedSeconds = CrossfadeRules.clampSeconds(settings.crossfadeSeconds)
         if (requestedSeconds == 0) {
             if (crossfade.phase != CrossfadePhase.IDLE || standbyDeck != null) cancelCrossfade(releaseStandby = true)
-            if (activeDeck.volume != 1f) activeDeck.volume = 1f
+            if (activeDeck.volume != replayVolume) activeDeck.volume = replayVolume
             return
         }
         val duration = activeDeck.duration
@@ -301,12 +361,17 @@ class MusicPlaybackService : MediaSessionService() {
                 cancelCrossfade(releaseStandby = false)
                 return
             }
+            // The 500 ms tick is too coarse to start on time, so schedule the exact moment.
+            handler.removeCallbacks(startFade)
+            if (remainingMs > effectiveMs && remainingMs - effectiveMs < 500) handler.postDelayed(startFade, remainingMs - effectiveMs)
             if (remainingMs <= effectiveMs) {
                 val deck = standbyDeck ?: return
-                if (deck.playbackState == Player.STATE_READY || deck.playbackState == Player.STATE_BUFFERING) {
+                val fadeMs = CrossfadeRules.fadeAtStart(effectiveMs, remainingMs)
+                if (fadeMs > 0 && (deck.playbackState == Player.STATE_READY || deck.playbackState == Player.STATE_BUFFERING)) {
+                    fadeInVolume = replayGainOf(deck)
                     deck.volume = 0f
                     deck.play()
-                    crossfade.startFading(nowMs, effectiveMs)
+                    crossfade.startFading(nowMs, fadeMs)
                     handler.removeCallbacks(fadeTick)
                     handler.post(fadeTick)
                 }
@@ -322,29 +387,19 @@ class MusicPlaybackService : MediaSessionService() {
         deck.repeatMode = activeDeck.repeatMode
         deck.shuffleModeEnabled = activeDeck.shuffleModeEnabled
         deck.playbackParameters = activeDeck.playbackParameters
+        deck.skipSilenceEnabled = activeDeck.skipSilenceEnabled
         deck.setMediaItems(items, nextIndex, 0L)
         if (activeDeck.shuffleModeEnabled && !activeDeck.currentTimeline.isEmpty) {
-            deck.setShuffleOrder(FixedShuffleOrder(extractShuffleOrder(activeDeck.currentTimeline)))
+            deck.setShuffleOrder(shuffleOrder(playOrder(activeDeck.currentTimeline, true)))
         }
         deck.prepare()
-    }
-
-    private fun extractShuffleOrder(timeline: Timeline): IntArray {
-        val count = timeline.windowCount
-        val order = IntArray(count)
-        var i = 0
-        var idx = timeline.getFirstWindowIndex(true)
-        while (idx != C.INDEX_UNSET && i < count) {
-            order[i++] = idx
-            idx = timeline.getNextWindowIndex(idx, Player.REPEAT_MODE_OFF, true)
-        }
-        return if (i == count) order else IntArray(count) { it }
     }
 
     private fun completeCrossfade() {
         val incoming = standbyDeck ?: run { cancelCrossfade(false); return }
         val outgoing = activeDeck
-        incoming.volume = 1f
+        replayVolume = fadeInVolume
+        incoming.volume = replayVolume
         incoming.setAudioAttributes(musicAudioAttributes(), true)
         incoming.setHandleAudioBecomingNoisy(true)
         outgoing.setAudioAttributes(musicAudioAttributes(), false)
@@ -366,8 +421,9 @@ class MusicPlaybackService : MediaSessionService() {
 
     private fun cancelCrossfade(releaseStandby: Boolean) {
         handler.removeCallbacks(fadeTick)
+        handler.removeCallbacks(startFade)
         crossfade.reset()
-        if (::activeDeck.isInitialized && activeDeck.volume != 1f) activeDeck.volume = 1f
+        if (::activeDeck.isInitialized && activeDeck.volume != replayVolume) activeDeck.volume = replayVolume
         standbyDeck?.let { deck ->
             deck.pause()
             deck.clearMediaItems()
@@ -379,45 +435,116 @@ class MusicPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun shuffleOrder(order: IntArray) = ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime())
+    private fun startShuffleHere() {
+        if (activeDeck.mediaItemCount > 0) activeDeck.setShuffleOrder(shuffleOrder(QueueOrder.startingAt(activeDeck.currentMediaItemIndex, activeDeck.mediaItemCount)))
+    }
+
+    internal fun queueWillBeReplaced() { queueReplaced = true }
+
+    /** Queue edits take play-order positions: the sequence the queue screen shows, shuffled or not. */
+    private fun order() = playOrder(activeDeck.currentTimeline, activeDeck.shuffleModeEnabled)
+    private fun position(order: IntArray) = order.indexOf(activeDeck.currentMediaItemIndex)
+
+    internal fun addToQueue(items: List<MediaItem>, next: Boolean) {
+        if (items.isEmpty()) return
+        val count = activeDeck.mediaItemCount
+        val insertAt = if (next && count > 0) activeDeck.currentMediaItemIndex + 1 else count
+        val order = order()
+        val at = if (next) position(order) + 1 else order.size
+        activeDeck.addMediaItems(insertAt, items)
+        if (activeDeck.shuffleModeEnabled) activeDeck.setShuffleOrder(shuffleOrder(QueueOrder.insert(order, insertAt, items.size, at)))
+    }
+    internal fun removeFromQueue(position: Int) {
+        val order = order()
+        if (position > position(order) && position in order.indices) activeDeck.removeMediaItem(order[position])
+    }
+    internal fun moveInQueue(from: Int, to: Int) {
+        val order = order()
+        val current = position(order)
+        if (from <= current || to <= current || from !in order.indices || to !in order.indices) return
+        if (activeDeck.shuffleModeEnabled) activeDeck.setShuffleOrder(shuffleOrder(QueueOrder.move(order, from, to)))
+        else activeDeck.moveMediaItem(from, to)
+    }
+    internal fun clearUpcomingQueue() {
+        val order = order()
+        order.drop(position(order) + 1).sortedDescending().forEach { activeDeck.removeMediaItem(it) }
+    }
+    internal fun shuffleUpcomingQueue() {
+        val order = order()
+        if (activeDeck.shuffleModeEnabled) { activeDeck.setShuffleOrder(shuffleOrder(QueueOrder.shuffleAfter(order, position(order)))); return }
+        val start = activeDeck.currentMediaItemIndex + 1
+        val items = (start until activeDeck.mediaItemCount).map { activeDeck.getMediaItemAt(it) }.shuffled()
+        activeDeck.replaceMediaItems(start, activeDeck.mediaItemCount, items)
+    }
+    internal fun playQueuePosition(position: Int) {
+        val index = order().getOrNull(position) ?: return
+        activeDeck.seekTo(index, 0); activeDeck.prepare(); activeDeck.play()
+    }
+    /** Removed or deleted tracks must not stay queued. */
+    internal fun dropFromQueue(ids: Set<String>) {
+        for (index in activeDeck.mediaItemCount - 1 downTo 0) if (activeDeck.getMediaItemAt(index).mediaId in ids) activeDeck.removeMediaItem(index)
+    }
+
+    internal fun updatePauseAtEnd() {
+        if (!::activeDeck.isInitialized) return
+        activeDeck.pauseAtEndOfMediaItems = MusicPlayback.sleepMode == "End of track" || !MusicRepository.state.value.settings.autoNext
+    }
+    internal fun sleepTimerChanged() { if (::activeDeck.isInitialized) { cancelCrossfade(false); updatePauseAtEnd() } }
+
+    private fun replayGainOf(deck: ExoPlayer): Float {
+        if (!MusicRepository.state.value.settings.replayGain) return 1f
+        val tags = mutableMapOf<String, String>()
+        for (group in deck.currentTracks.groups) {
+            val metadata = group.getTrackFormat(0).metadata ?: continue
+            for (i in 0 until metadata.length()) when (val entry = metadata.get(i)) {
+                is androidx.media3.extractor.metadata.id3.TextInformationFrame ->
+                    entry.description?.let { name -> entry.values.firstOrNull()?.let { tags[name.uppercase()] = it } }
+                is androidx.media3.extractor.metadata.id3.InternalFrame -> tags[entry.description.uppercase()] = entry.text
+                is androidx.media3.extractor.metadata.vorbis.VorbisComment -> tags[entry.key.uppercase()] = entry.value
+            }
+        }
+        return ReplayGain.volume(tags)
+    }
+    private fun applyReplayGain() {
+        replayVolume = replayGainOf(activeDeck)
+        if (crossfade.phase != CrossfadePhase.FADING && crossfade.phase != CrossfadePhase.PAUSED) activeDeck.volume = replayVolume
+    }
+
     private fun save() {
         if (!::activeDeck.isInitialized || !restored) return
         MusicRepository.update { it.copy(queue = (0 until activeDeck.mediaItemCount).map { i -> activeDeck.getMediaItemAt(i).mediaId }, queueIndex = activeDeck.currentMediaItemIndex.coerceAtLeast(0),
             position = if (it.settings.rememberPosition) activeDeck.currentPosition.coerceAtLeast(0) else 0, repeat = activeDeck.repeatMode, shuffle = activeDeck.shuffleModeEnabled) }
     }
+    private fun flushListening() {
+        if (unsavedMs > 0 && unsavedId.isNotEmpty()) MusicRepository.listened(unsavedId, unsavedMs)
+        unsavedMs = 0
+    }
     private fun releaseEffects() { eq?.release(); eq = null; bass?.release(); bass = null }
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (!MusicRepository.state.value.settings.background) { cancelCrossfade(false); activeDeck.pause() }
         if (!activeDeck.playWhenReady || activeDeck.mediaItemCount == 0 || activeDeck.playbackState == Player.STATE_ENDED) stopSelf()
     }
     override fun onDestroy() {
-        save(); cancelCrossfade(releaseStandby = true); scope.cancel(); handler.removeCallbacksAndMessages(null); releaseEffects(); MusicPlayback.engineSettings = null
+        flushListening(); save(); cancelCrossfade(releaseStandby = true); scope.cancel(); handler.removeCallbacksAndMessages(null); releaseEffects(); MusicPlayback.engineSettings = null; MusicPlayback.engine = null
+        // The UI and widget must not keep showing "playing" after the engine is gone.
+        MusicPlayback.stopped(this)
         session?.release(); activeDeck.release(); super.onDestroy()
     }
 }
 
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private class FixedShuffleOrder(private val order: IntArray) : ShuffleOrder {
-    private val indexByItem = IntArray(order.size).apply {
-        order.forEachIndexed { pos, item -> if (item in indices) this[item] = pos }
+/** Media-item indices in the order they will play. */
+internal fun playOrder(timeline: Timeline, shuffle: Boolean): IntArray {
+    val order = ArrayList<Int>(timeline.windowCount)
+    var index = timeline.getFirstWindowIndex(shuffle)
+    while (index != C.INDEX_UNSET && order.size < timeline.windowCount) {
+        order.add(index)
+        index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, shuffle)
     }
-    override fun getLength(): Int = order.size
-    override fun getNextIndex(index: Int): Int {
-        val pos = indexByItem.getOrNull(index) ?: return C.INDEX_UNSET
-        return if (pos + 1 < order.size) order[pos + 1] else C.INDEX_UNSET
-    }
-    override fun getPreviousIndex(index: Int): Int {
-        val pos = indexByItem.getOrNull(index) ?: return C.INDEX_UNSET
-        return if (pos - 1 >= 0) order[pos - 1] else C.INDEX_UNSET
-    }
-    override fun getLastIndex(): Int = if (order.isEmpty()) C.INDEX_UNSET else order.last()
-    override fun getFirstIndex(): Int = if (order.isEmpty()) C.INDEX_UNSET else order.first()
-    override fun cloneAndInsert(insertionIndex: Int, insertionCount: Int): ShuffleOrder =
-        ShuffleOrder.DefaultShuffleOrder(order.size + insertionCount)
-    override fun cloneAndRemove(indexFrom: Int, indexToExclusive: Int): ShuffleOrder =
-        ShuffleOrder.DefaultShuffleOrder((order.size - (indexToExclusive - indexFrom)).coerceAtLeast(0))
-    override fun cloneAndClear(): ShuffleOrder = ShuffleOrder.DefaultShuffleOrder(0)
+    return order.toIntArray()
 }
+
 internal fun LocalTrack.asMediaItem(): MediaItem {
     val artUri = artwork.takeIf { it.isNotEmpty() && java.io.File(it).isFile }
         ?.let { android.net.Uri.fromFile(java.io.File(it)) }
@@ -448,9 +575,18 @@ object MusicPlayback {
     val error = MutableStateFlow<String?>(null)
     val downloadToPlay = MutableStateFlow<String?>(null)
     val openPlayer = MutableStateFlow(false)
+    val shortcut = MutableStateFlow<String?>(null)
+    val voiceQuery = MutableStateFlow<String?>(null)
+    val importPlaylist = MutableStateFlow<String?>(null)
     @Volatile internal var deadline = 0L
     internal var sleepMode = "Off"
     internal var engineSettings: (() -> Unit)? = null
+    /** Same-process handle for edits a MediaController cannot express, such as shuffle order. */
+    internal var engine: MusicPlaybackService? = null
+    internal fun stopped(ctx: Context) {
+        _state.value = _state.value.copy(playing = false)
+        HertixMusicWidgetProvider.requestUpdate(ctx, _state.value)
+    }
     fun init(ctx: Context) { context = ctx.applicationContext }
     fun isConnected(): Boolean = controller?.isConnected == true
     private fun command(action: (MediaController) -> Unit) {
@@ -477,7 +613,7 @@ object MusicPlayback {
         val media = ids.mapNotNull { id -> tracks[id]?.takeIf { it.available }?.asMediaItem() }
         require(media.isNotEmpty()) { "No accessible audio files. Refresh the library or import audio." }
         val selected = ids.take(start.coerceAtLeast(0)).count { id -> tracks[id]?.available == true }.coerceAtMost(media.lastIndex)
-        lastPlaybackError = ""; error.value = null; p.setMediaItems(media, selected, 0); p.prepare(); p.play()
+        lastPlaybackError = ""; error.value = null; engine?.queueWillBeReplaced(); p.setMediaItems(media, selected, 0); p.prepare(); p.play()
     }
     fun toggle() = command { if (it.playWhenReady && it.playbackState != Player.STATE_ENDED) it.pause() else { if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition(); it.prepare(); it.play() } }
     fun pauseIfConnected() { controller?.pause() }
@@ -492,43 +628,45 @@ object MusicPlayback {
         val now = SystemClock.elapsedRealtime()
         if (key == lastEnqueue && now - lastEnqueueTime < 500) return
         lastEnqueue = key; lastEnqueueTime = now
-        command { p ->
-        val byId = MusicRepository.state.value.tracks.associateBy { it.id }
-        val media = ids.mapNotNull { id -> byId[id]?.takeIf { it.available }?.asMediaItem() }
-        p.addMediaItems(if (next) (p.currentMediaItemIndex + 1).coerceAtLeast(0) else p.mediaItemCount, media)
+        command { _ ->
+            val byId = MusicRepository.state.value.tracks.associateBy { it.id }
+            engine?.addToQueue(ids.mapNotNull { id -> byId[id]?.takeIf { it.available }?.asMediaItem() }, next)
         }
     }
-    fun remove(index: Int) = command { if (index > it.currentMediaItemIndex && index < it.mediaItemCount) it.removeMediaItem(index) }
-    fun move(from: Int, to: Int) = command { if (from > it.currentMediaItemIndex && to > it.currentMediaItemIndex && to < it.mediaItemCount) it.moveMediaItem(from, to) }
-    fun clearUpcoming() = command { it.removeMediaItems((it.currentMediaItemIndex + 1).coerceAtLeast(0), it.mediaItemCount) }
-    fun shuffleUpcoming() = command { p ->
-        val start = (p.currentMediaItemIndex + 1).coerceAtLeast(0)
-        val items = (start until p.mediaItemCount).map { p.getMediaItemAt(it) }.shuffled()
-        p.removeMediaItems(start, p.mediaItemCount); p.addMediaItems(items)
-    }
-    fun timer(mode: String, minutes: Int = 0) { require(minutes in 0..1440); sleepMode = mode; deadline = if (minutes > 0) SystemClock.elapsedRealtime() + minutes * 60000L else 0; restore() }
-    fun cancelTimer() { sleepMode = "Off"; deadline = 0 }
+    fun remove(position: Int) = command { engine?.removeFromQueue(position) }
+    fun move(from: Int, to: Int) = command { engine?.moveInQueue(from, to) }
+    fun clearUpcoming() = command { engine?.clearUpcomingQueue() }
+    fun shuffleUpcoming() = command { engine?.shuffleUpcomingQueue() }
+    fun jumpTo(position: Int) = command { engine?.playQueuePosition(position) }
+    fun drop(ids: Set<String>) { engine?.let { service -> scope.launch { service.dropFromQueue(ids) } } }
+    fun timer(mode: String, minutes: Int = 0) { require(minutes in 0..1440); sleepMode = mode; deadline = if (minutes > 0) SystemClock.elapsedRealtime() + minutes * 60000L else 0; command { engine?.sleepTimerChanged() } }
+    fun cancelTimer() { sleepMode = "Off"; deadline = 0; engine?.updatePauseAtEnd() }
     fun applySettings() { engineSettings?.invoke() }
     internal var lastPlaybackError = ""
     internal var lastPlayIntent = ""
     internal var diagnostics = ""
         private set
     private var timeline: Timeline? = null
+    private var shuffled = false
+    private var orderSnapshot = IntArray(0)
     private var queueSnapshot: List<String> = emptyList()
     private var trackSource: List<LocalTrack>? = null
     private var trackIndex: Map<String, LocalTrack> = emptyMap()
-    internal fun publish(p: Player, eq: Equalizer?, bass: BassBoost?) {
+    internal fun publish(p: Player, eq: ToneControl?, bass: BassBoost?) {
         diagnostics = "state=${p.playbackState}, ready=${p.playWhenReady}, suppression=${p.playbackSuppressionReason}, error=${p.playerError?.message}, count=${p.mediaItemCount}"
         val tracks = MusicRepository.state.value.tracks
         if (trackSource !== tracks) { trackSource = tracks; trackIndex = tracks.associateBy { it.id } }
-        if (timeline !== p.currentTimeline) { timeline = p.currentTimeline; queueSnapshot = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId } }
+        if (timeline !== p.currentTimeline || shuffled != p.shuffleModeEnabled) {
+            timeline = p.currentTimeline; shuffled = p.shuffleModeEnabled
+            orderSnapshot = playOrder(p.currentTimeline, shuffled)
+            queueSnapshot = orderSnapshot.map { p.getMediaItemAt(it).mediaId }
+        }
         _state.value = PlaybackSnapshot(trackIndex[p.currentMediaItem?.mediaId] ?: p.currentMediaItem?.let { item ->
             LocalTrack(item.mediaId, item.localConfiguration?.uri.toString(), item.mediaMetadata.title?.toString() ?: "Current track", item.mediaMetadata.artist?.toString() ?: "Unknown artist")
         }, p.isPlaying, p.currentPosition.coerceAtLeast(0), p.duration.coerceAtLeast(0),
-            queueSnapshot, p.currentMediaItemIndex.coerceAtLeast(0), p.shuffleModeEnabled, p.repeatMode,
-            error.value, deadline, sleepMode, runCatching { eq?.let { effect -> (0 until effect.numberOfBands.toInt()).map { effect.getCenterFreq(it.toShort()) / 1000 } } }.getOrNull().orEmpty(),
-            runCatching { eq?.bandLevelRange?.let { it[0].toInt() to it[1].toInt() } }.getOrNull() ?: (-1500 to 1500), eq != null, bass?.strengthSupported == true, runCatching { eq?.let { e -> (0 until e.numberOfPresets.toInt()).map { e.getPresetName(it.toShort()) } } }.getOrNull().orEmpty(),
-            runCatching { eq?.let { e -> (0 until e.numberOfBands.toInt()).map { e.getBandLevel(it.toShort()).toInt() } } }.getOrNull().orEmpty())
+            queueSnapshot, orderSnapshot.indexOf(p.currentMediaItemIndex).coerceAtLeast(0), p.shuffleModeEnabled, p.repeatMode,
+            error.value, deadline, sleepMode, eq?.bandsHz.orEmpty(), eq?.range ?: (-1500 to 1500), eq != null,
+            bass?.strengthSupported == true, eq?.presetNames.orEmpty(), runCatching { eq?.levels() }.getOrNull().orEmpty())
         if (::context.isInitialized) {
             HertixMusicWidgetProvider.requestUpdateIfChanged(context, _state.value)
         }

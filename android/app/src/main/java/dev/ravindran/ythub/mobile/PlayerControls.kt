@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -168,14 +169,14 @@ internal enum class CurvedPlaybackGlyph { Shuffle, Loop, LoopOne }
             description = "Media volume", modifier = Modifier.weight(1f), ink = MaterialTheme.colorScheme.onSurface, showThumb = false)
         Icon(Icons.Rounded.VolumeUp, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
     }
-    if (fixed) Text("Volume is controlled by the connected device", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
+    if (fixed) Text(stringResource(R.string.ui_volume_is_controlled_by_the_connected_device), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
     if (showOutputAction) TextButton(onClick = {
         runCatching { context.startActivity(Intent(if (Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_VOLUME else Settings.ACTION_SOUND_SETTINGS)) }
             .recoverCatching { context.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) }
             .onFailure { MusicPlayback.error.value = "Android audio settings are unavailable: ${it.message}" }
     }) {
         Icon(Icons.Rounded.DevicesOther, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = .75f))
-        Text("Audio output", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .8f))
+        Text(stringResource(R.string.ui_audio_output), Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .8f))
     }
 }
 

@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
@@ -45,12 +46,12 @@ import androidx.compose.ui.unit.sp
 @Composable internal fun AudioOutputPanel() {
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(20.dp)) {
-        Text("Audio output", style = MaterialTheme.typography.headlineSmall)
-        Text("Playback follows Android’s selected media device. Connect speakers or headphones using system settings.", Modifier.padding(vertical = 12.dp))
-        MusicActionRow("Media volume and output", Icons.Rounded.VolumeUp, {
+        Text(stringResource(R.string.ui_audio_output), style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.ui_playback_follows_android_s_selected_media_device), Modifier.padding(vertical = 12.dp))
+        MusicActionRow(stringResource(R.string.ui_media_volume_and_output), Icons.Rounded.VolumeUp, {
             runCatching { context.startActivity(Intent(if (android.os.Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_VOLUME else Settings.ACTION_SOUND_SETTINGS)) }.onFailure { MusicPlayback.error.value = "Audio controls are unavailable on this device" }
         })
-        MusicActionRow("Bluetooth devices", Icons.Rounded.Bluetooth, {
+        MusicActionRow(stringResource(R.string.ui_bluetooth_devices), Icons.Rounded.Bluetooth, {
             runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }.onFailure { MusicPlayback.error.value = "Bluetooth settings are unavailable on this device" }
         })
     }

@@ -11,6 +11,9 @@ internal object CrossfadeRules {
     const val MAX_SECONDS = 12
     const val MIN_TRACK_DURATION_MS = 2_000L
     const val PREPARE_LEAD_MS = 1_500L
+    /** The fade must finish before the outgoing file ends, or that deck auto-advances underneath it. */
+    const val END_MARGIN_MS = 150L
+    const val MIN_FADE_MS = 250L
 
     fun clampSeconds(seconds: Int): Int = when {
         seconds <= 0 -> 0
@@ -25,6 +28,10 @@ internal object CrossfadeRules {
         val nextCap = if (nextDurationMs > 0L) nextDurationMs / 2L else Long.MAX_VALUE
         return minOf(requestedMs, currentCap, nextCap).coerceAtLeast(0L)
     }
+
+    /** Length of a fade starting now, or 0 when too little of the outgoing track is left. */
+    fun fadeAtStart(effectiveMs: Long, remainingMs: Long): Long =
+        minOf(effectiveMs, remainingMs - END_MARGIN_MS).takeIf { it >= MIN_FADE_MS } ?: 0L
 
     fun equalPowerGains(progress: Float): Pair<Float, Float> {
         val p = progress.coerceIn(0f, 1f)

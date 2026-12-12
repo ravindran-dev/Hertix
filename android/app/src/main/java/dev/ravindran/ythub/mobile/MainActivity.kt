@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -102,10 +103,19 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (!isChangingConfigurations && !MusicRepository.state.value.settings.background) MusicPlayback.pauseIfConnected()
     }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) ClipboardLinks.check(this) // Android only allows reading the clipboard while focused.
+    }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); receiveShare(intent) }
     private fun receiveShare(intent: Intent?) {
         if(intent?.getBooleanExtra("open_account",false)==true) {CloudBackupPolicy.openAccount.value=true;intent.removeExtra("open_account")}
         if(intent?.getBooleanExtra("open_player",false)==true) {MusicPlayback.openPlayer.value=true;intent.removeExtra("open_player")}
+        if (intent?.action == Intent.ACTION_VIEW && intent.data?.scheme == "hertix") { MusicPlayback.importPlaylist.value = intent.dataString; intent.data = null }
+        if (intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            MusicPlayback.voiceQuery.value = intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty(); intent.action = null
+        }
+        intent?.getStringExtra("shortcut")?.let { MusicPlayback.shortcut.value = it; intent.removeExtra("shortcut") }
         intent?.getStringExtra("play_download")?.let { MusicPlayback.downloadToPlay.value = it; intent.removeExtra("play_download") }
         if (intent?.action == Intent.ACTION_SEND) {
             val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
@@ -231,6 +241,36 @@ class MainActivity : ComponentActivity() {
         }
     }
     LaunchedEffect(musicMessage) { if (musicMessage != null) { error = musicMessage; MusicRepository.message.value = null } }
+    if (preferences.onboardingDone) RecapCelebration()
+    val importLink by MusicPlayback.importPlaylist.collectAsStateWithLifecycle()
+    importLink?.let { ImportPlaylistDialog(it) { MusicPlayback.importPlaylist.value = null } }
+    val copiedLink by ClipboardLinks.offer.collectAsStateWithLifecycle()
+    copiedLink?.let { link ->
+        GlassConfirmDialog(onDismissRequest = { ClipboardLinks.offer.value = null }, title = { Text(stringResource(R.string.ui_download_the_copied_link)) }, text = { Text(link, maxLines = 3) },
+            confirmButton = { TextButton(onClick = { DownloadStore.share(link); ClipboardLinks.offer.value = null }) { Text(stringResource(R.string.ui_continue)) } },
+            dismissButton = { TextButton(onClick = { ClipboardLinks.offer.value = null }) { Text(stringResource(R.string.ui_not_now)) } })
+    }
+    val shortcut by MusicPlayback.shortcut.collectAsStateWithLifecycle()
+    LaunchedEffect(shortcut) {
+        when (shortcut) {
+            "library" -> openLibrary()
+            "playlists" -> { openLibrary(); requestedLibraryCategory = "Playlists" }
+            "downloads" -> { detail = null; navigatingBack = false; page = "Downloads" }
+            "player" -> openPlayer()
+            "analytics" -> if (page != "Analytics") { detail = null; media = null; openSecondary("Analytics") }
+        }
+        if (shortcut != null) MusicPlayback.shortcut.value = null
+    }
+    val voiceQuery by MusicPlayback.voiceQuery.collectAsStateWithLifecycle()
+    val libraryReady by MusicRepository.ready.collectAsStateWithLifecycle()
+    LaunchedEffect(voiceQuery, libraryReady) {
+        val query = voiceQuery ?: return@LaunchedEffect
+        if (!libraryReady) return@LaunchedEffect
+        val found = LibraryTree.search(query, MusicRepository.state.value)
+        if (found.isEmpty()) { MusicRepository.message.value = "No songs match “$query”"; openLibrary() }
+        else { MusicPlayback.play(found.take(500).map { it.id }); openPlayer() }
+        MusicPlayback.voiceQuery.value = null
+    }
     LaunchedEffect(openPlayerRequest) { if (openPlayerRequest) { openPlayer(); MusicPlayback.openPlayer.value = false } }
     LaunchedEffect(playerError) { if (playerError != null) { error = playerError; MusicPlayback.error.value = null } }
     LaunchedEffect(Unit) { if (MusicRepository.state.value.settings.restoreTrack) MusicPlayback.restore() }
@@ -264,7 +304,7 @@ class MainActivity : ComponentActivity() {
     val pageScroll = remember(page, detail, media?.url) { PageScrollState() }
     BackHandler(enabled = detail != null || media != null || page != "Home") {
         navigatingBack = true
-        if (detail != null) detail = null else if (media != null) media = null else page = when (page) { "Player Settings" -> settingsOrigin; "Player" -> if (playerOrigin == "Search") "Library" else playerOrigin; "Storage", "History", "Logs", "Account", "About", "App Updates" -> secondaryOrigin; "Cloud Library" -> secondaryOrigin; "Downloads", "Library", "Explore", "Settings" -> "Home"; else -> "Settings" }
+        if (detail != null) detail = null else if (media != null) media = null else page = when (page) { "Player Settings" -> settingsOrigin; "Player" -> if (playerOrigin == "Search") "Library" else playerOrigin; "Storage", "History", "Logs", "Account", "About", "App Updates", "Analytics" -> secondaryOrigin; "Cloud Library" -> secondaryOrigin; "Downloads", "Library", "Explore", "Settings" -> "Home"; else -> "Settings" }
     }
     MaterialTheme(colorScheme = scheme, typography = musicTypography()) {
         CompositionLocalProvider(LocalPageScroll provides pageScroll, LocalDockGlass provides dockBackdrop, LocalAccountAction provides {if(page!="Account")openSecondary("Account")}, LocalAtmosphereLayer provides atmosphereLayer, LocalPlayerPullOffset provides playerPullOffset, LocalGlassScene provides GlassScene(screenBackdrop, contentOrigin), LocalPopoverGlassBackdrop provides if(popoverOpen) popoverBackdrop else null, LocalGlassPopoverHost provides popoverHost) {
@@ -293,23 +333,23 @@ class MainActivity : ComponentActivity() {
                         if (media != null || detail != null || page !in listOf("Home", "Downloads", "Player", "Library", "Explore", "Account", "Settings")) {
                             GlassControlSurface(Modifier.size(48.dp), dark) { GlassIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Go back", { navigatingBack = true; if (detail != null) detail = null else if (media != null) media = null else page = if (page == "Player Settings") settingsOrigin else secondaryOrigin }) }
                             Spacer(Modifier.width(12.dp))
-                            ScrollingHeaderTitle(if (detail != null) "Download details" else if (media != null) if (media!!.playlist) "Playlist details" else "Media details" else if(page=="Cloud Library") "Online library" else page, Modifier.weight(1f))
+                            ScrollingHeaderTitle(if (detail != null) "Download details" else if (media != null) if (media!!.playlist) "Playlist details" else "Media details" else if(page=="Cloud Library") "Online library" else if(page=="Analytics") stringResource(R.string.stats_title) else page, Modifier.weight(1f))
                             if (media != null || detail != null) {
                                 var contextMenu by remember { mutableStateOf(false) }
                                 val item = jobs.find { it.id == detail }
                                 Box {
                                     PairedGlassActions(onAdd = ::openPhoneMusic, onMore = { contextMenu = true }, addLabel = "Phone music", moreLabel = "Contextual options")
                                     if (contextMenu) GlassActionPopover("Actions", { contextMenu = false }) {
-                                        GlassMenuItem(text = { Text("Import music from phone") }, onClick = { contextMenu = false; openPhoneMusic() })
+                                        GlassMenuItem(text = { Text(stringResource(R.string.ui_import_music_from_phone)) }, onClick = { contextMenu = false; openPhoneMusic() })
                                         if (media != null) {
-                                            GlassMenuItem(text = { Text("Download") }, onClick = { contextMenu = false; startDownload() })
-                                            GlassMenuItem(text = { Text("Copy source URL") }, onClick = { copyText(context, media!!.url); contextMenu = false })
+                                            GlassMenuItem(text = { Text(stringResource(R.string.ui_download)) }, onClick = { contextMenu = false; startDownload() })
+                                            GlassMenuItem(text = { Text(stringResource(R.string.ui_copy_source_url)) }, onClick = { copyText(context, media!!.url); contextMenu = false })
                                         }
                                         if (item != null) {
-                                            if (item.state in listOf("Failed", "Paused", "Interrupted")) GlassMenuItem(text = { Text("Resume / retry") }, onClick = { act { DownloadStore.resume(item.id) }; contextMenu = false })
-                                            if (item.uris.isNotEmpty()) GlassMenuItem(text = { Text("Open file") }, onClick = { act { openMedia(context, item.uris.first(), item.mime) }; contextMenu = false })
-                                            if (item.zipUri.isNotBlank()) GlassMenuItem(text = { Text("Open playlist ZIP") }, onClick = { act { openMedia(context, item.zipUri, "application/zip") }; contextMenu = false })
-                                            if (item.terminal) GlassMenuItem(text = { Text("Remove history entry") }, onClick = { act { DownloadStore.remove(item.id); detail = null }; contextMenu = false })
+                                            if (item.state in listOf("Failed", "Paused", "Interrupted")) GlassMenuItem(text = { Text(stringResource(R.string.ui_resume_retry)) }, onClick = { act { DownloadStore.resume(item.id) }; contextMenu = false })
+                                            if (item.uris.isNotEmpty()) GlassMenuItem(text = { Text(stringResource(R.string.ui_open_file)) }, onClick = { act { openMedia(context, item.uris.first(), item.mime) }; contextMenu = false })
+                                            if (item.zipUri.isNotBlank()) GlassMenuItem(text = { Text(stringResource(R.string.ui_open_playlist_zip)) }, onClick = { act { openMedia(context, item.zipUri, "application/zip") }; contextMenu = false })
+                                            if (item.terminal) GlassMenuItem(text = { Text(stringResource(R.string.ui_remove_history_entry)) }, onClick = { act { DownloadStore.remove(item.id); detail = null }; contextMenu = false })
                                         }
                                     }
                                 }
@@ -403,6 +443,7 @@ class MainActivity : ComponentActivity() {
                             "Player Settings" -> PlayerSettingsScreen(onStorage = { openSecondary("Storage") })
                             "Account" -> AccountScreen(onCloudLibrary = { secondaryOrigin = "Account"; page = "Cloud Library" }, onSettings = { openSecondary("Settings") }, onPlayerSettings = { openPlayerSettings() }, onDownloads = { page = "Downloads" }, onAbout = { openSecondary("About") })
                             "Cloud Library" -> CloudLibraryScreen()
+                            "Analytics" -> AnalyticsScreen()
                             "History" -> HistoryScreen(jobs, { detail = it }, { page = "Home" })
                             "detail" -> jobs.find { it.id == detail }?.let { item -> DownloadDetail(item,
                                 onPause = { act { DownloadStore.pause(item.id) } }, onResume = { act { DownloadStore.resume(item.id) } }, onCancel = { confirmCancel = item.id },
@@ -450,8 +491,8 @@ class MainActivity : ComponentActivity() {
                     } }
                 }
             }
-            if (error != null) GlassConfirmDialog(onDismissRequest = { error = null }, icon = { Icon(Icons.Default.ErrorOutline, null, tint = Crimson) }, title = { Text("Something needs attention") },
-                text = { Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) { Text(error!!) } }, confirmButton = { TextButton(onClick = { error = null }) { Text("Got it") } })
+            if (error != null) GlassConfirmDialog(onDismissRequest = { error = null }, icon = { Icon(Icons.Default.ErrorOutline, null, tint = Crimson) }, title = { Text(stringResource(R.string.ui_something_needs_attention)) },
+                text = { Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) { Text(error!!) } }, confirmButton = { TextButton(onClick = { error = null }) { Text(stringResource(R.string.ui_got_it)) } })
             confirmCancel?.let { downloadId -> CancelDownloadDialog(
                 onDismiss = { confirmCancel = null },
                 onConfirm = { act { DownloadStore.cancel(downloadId) }; confirmCancel = null }
@@ -474,9 +515,9 @@ class MainActivity : ComponentActivity() {
             Image(painterResource(R.drawable.hertix_symbol), "Hertix music logo", Modifier.size(76.dp))
         }
         Spacer(Modifier.height(24.dp))
-        Text("Your media.\nYour way.", fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        Text("Welcome to Hertix", fontSize = 18.sp, modifier = Modifier.padding(top = 20.dp))
-        Text("Download. Convert. Manage.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+        Text(stringResource(R.string.ui_your_media_your_way), fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(stringResource(R.string.ui_welcome_to_hertix), fontSize = 18.sp, modifier = Modifier.padding(top = 20.dp))
+        Text(stringResource(R.string.ui_download_convert_manage), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(24.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { listOf("MP3", "MP4", "Playlists", "ZIP").forEach { BadgeText(it) } }
         Spacer(Modifier.height(20.dp))
@@ -492,11 +533,12 @@ class MainActivity : ComponentActivity() {
 @Composable private fun HomeScreen(onDownloads: () -> Unit, onLibrary: () -> Unit, onPlayer: () -> Unit, onOpenPlaylist: (String) -> Unit) {
     val library by MusicRepository.state.collectAsStateWithLifecycle()
     val recentDownloads = remember(library.tracks) { library.tracks.filter { it.downloadId != null }.sortedByDescending { it.added }.take(3) }
-    val recentPlayed = remember(library.tracks, library.history) { library.tracks.filter { it.id in library.history }.sortedByDescending { library.history[it.id]?.lastPlayed }.take(3) }
+    val recentPlayed = remember(library.tracks, library.history) { library.tracks.filter { (library.history[it.id]?.lastPlayed ?: 0) > 0 }.sortedByDescending { library.history[it.id]?.lastPlayed }.take(3) }
     Column(Modifier.fillMaxSize().testTag("home-page-scroll").verticalScroll(rememberScrollState()).padding(horizontal = PagePadding).padding(top = 8.dp, bottom = LocalMusicBottomPadding.current + 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        YearRecapHomeCard()
         MusicRecentList("Recently Downloaded", recentDownloads, "Your downloaded songs appear here.", onDownloads) { MusicPlayback.play(listOf(it.id)); onPlayer() }
         MusicRecentList("Recently Played", recentPlayed, "Your recent listens appear here.", onLibrary) { MusicPlayback.play(listOf(it.id)); onPlayer() }
-        Text("Playlists", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.ui_playlists), style = MaterialTheme.typography.titleMedium)
         library.playlists.take(4).forEach { PlaylistArtworkRow(it, library.tracks) { onOpenPlaylist(it.id) } }
     }
 }
@@ -548,7 +590,7 @@ class MainActivity : ComponentActivity() {
     Column(Modifier.fillMaxWidth().testTag("playlist-download-options"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ToggleRow("Create a Hertix playlist", "Add these songs to your offline library", enabled, onEnabled)
         if (enabled) {
-            OutlinedTextField(name, onName, label = { Text("Playlist name") }, singleLine = true,
+            OutlinedTextField(name, onName, label = { Text(stringResource(R.string.ui_playlist_name)) }, singleLine = true,
                 isError = name.isBlank(), supportingText = { Text(if (name.isBlank()) "Enter a playlist name" else "Keeps YouTube song order. Songs remain available offline, including with ZIP downloads.") },
                 modifier = Modifier.fillMaxWidth().testTag("download-playlist-name"))
         }
@@ -636,14 +678,14 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.size(48.dp).clip(CircleShape).background(Crimson.copy(alpha = .14f)), contentAlignment = Alignment.Center) {
                         Icon(Icons.Default.Download, null, tint = Crimson, modifier = Modifier.size(23.dp))
                     }
-                    Text("Cancel this download?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                    Text(stringResource(R.string.ui_cancel_this_download), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    Text("Downloaded parts are kept so you can retry later.", style = MaterialTheme.typography.bodyMedium,
+                    Text(stringResource(R.string.ui_downloaded_parts_are_kept_so_you_can_retry_later), style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     Spacer(Modifier.height(2.dp))
-                    OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text("Keep Downloading") }
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text(stringResource(R.string.ui_keep_downloading)) }
                     TextButton(onClick = onConfirm, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Cancel Download", color = MaterialTheme.colorScheme.error)
+                        Text(stringResource(R.string.ui_cancel_download), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -668,17 +710,17 @@ class MainActivity : ComponentActivity() {
                     Text(item.media.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp)
                     Text("${if (item.audio) "Audio · MP3" else "Video · MP4"}  ·  ${qualityLabel(item.audio, item.quality)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (item.state == "Completed" && item.audio && item.uris.isNotEmpty() && onPlay != null) IconButton(onClick = onPlay) { Icon(Icons.Default.PlayArrow, "Play completed audio", tint = Crimson) }
+                if (item.state == "Completed" && item.audio && item.uris.isNotEmpty() && onPlay != null) IconButton(onClick = onPlay) { Icon(Icons.Default.PlayArrow, stringResource(R.string.ui_play_completed_audio), tint = Crimson) }
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreHoriz, "Download options") }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreHoriz, stringResource(R.string.ui_download_options)) }
                     if (menu) GlassActionPopover("Download actions", { menu = false }) {
-                        GlassMenuItem(text = { Text("Details") }, onClick = { menu = false; onDetail() })
+                        GlassMenuItem(text = { Text(stringResource(R.string.ui_details)) }, onClick = { menu = false; onDetail() })
                         if (!item.terminal) {
                             GlassMenuItem(text = { Text(if (item.state in listOf("Paused", "Interrupted")) "Resume" else "Pause") }, onClick = { menu = false; if (item.state in listOf("Paused", "Interrupted")) onResume() else onPause() })
-                            GlassMenuItem(text = { Text("Cancel download") }, onClick = { menu = false; onCancel() })
+                            GlassMenuItem(text = { Text(stringResource(R.string.ui_cancel_download_2)) }, onClick = { menu = false; onCancel() })
                         } else if (item.state != "Completed") GlassMenuItem(text = { Text(if (item.media.playlist && item.failedCount > 0) "Retry ${item.failedCount} failed tracks" else "Retry") }, onClick = { menu = false; onResume() })
-                        if (item.state == "Completed" && item.audio && item.uris.isNotEmpty() && onAdd != null) GlassMenuItem(text = { Text("Add to library") }, onClick = { menu = false; onAdd() })
-                        if (item.terminal && onDeleteLocal != null) GlassMenuItem(text = { Text("Delete local copy", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; confirmDelete = true })
+                        if (item.state == "Completed" && item.audio && item.uris.isNotEmpty() && onAdd != null) GlassMenuItem(text = { Text(stringResource(R.string.ui_add_to_library)) }, onClick = { menu = false; onAdd() })
+                        if (item.terminal && onDeleteLocal != null) GlassMenuItem(text = { Text(stringResource(R.string.ui_delete_local_copy), color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; confirmDelete = true })
                     }
                 }
             }
@@ -711,15 +753,15 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error.copy(alpha = .14f)), contentAlignment = Alignment.Center) {
                         Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(23.dp))
                     }
-                    Text("Delete local copy?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                    Text(stringResource(R.string.ui_delete_local_copy_2), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    Text("The saved audio or video will be removed from this device. Its download history will stay here.",
+                    Text(stringResource(R.string.ui_the_saved_audio_or_video_will_be_removed_from_th),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     Spacer(Modifier.height(2.dp))
-                    OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text("Keep File") }
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text(stringResource(R.string.ui_keep_file)) }
                     TextButton(onClick = onConfirm, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Delete from Device", color = MaterialTheme.colorScheme.error)
+                        Text(stringResource(R.string.ui_delete_from_device), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -734,9 +776,9 @@ class MainActivity : ComponentActivity() {
     Column(Modifier.fillMaxSize().padding(horizontal = PagePadding).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
             value = search, onValueChange = { search = it },
-            placeholder = { Text("Search downloads", maxLines = 1) },
+            placeholder = { Text(stringResource(R.string.ui_search_downloads), maxLines = 1) },
             leadingIcon = { Icon(Icons.Default.Search, null, tint = Crimson) },
-            trailingIcon = if (search.isNotEmpty()) ({ IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Clear search") } }) else null,
+            trailingIcon = if (search.isNotEmpty()) ({ IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, stringResource(R.string.ui_clear_search)) } }) else null,
             modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(20.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = .62f),
@@ -748,7 +790,7 @@ class MainActivity : ComponentActivity() {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("${filtered.size} ${if (filtered.size == 1) "item" else "items"}", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.width(6.dp))
-            Text("in download history", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.ui_in_download_history), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FilterTabs(listOf("All", "Audio", "Video", "Playlists"), filter) { filter = it }
         if (filtered.isEmpty()) {
@@ -796,7 +838,7 @@ class MainActivity : ComponentActivity() {
                                 color = if (item.state == "Completed") Success else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Icon(Icons.Default.ChevronRight, "Open download details", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Default.ChevronRight, stringResource(R.string.ui_open_download_details), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -837,20 +879,20 @@ class MainActivity : ComponentActivity() {
                     Text("${item.completedCount} of ${item.media.count.coerceAtLeast(item.completedCount)} tracks saved · ${item.failedCount} failed", style = MaterialTheme.typography.bodyMedium)
                 }
                 if (item.state !in listOf("Paused", "Interrupted") && !item.terminal) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onPause, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Pause") }
-                    TextButton(onClick = onCancel, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Cancel", color = MaterialTheme.colorScheme.error) }
+                    OutlinedButton(onClick = onPause, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.ui_pause)) }
+                    TextButton(onClick = onCancel, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.ui_cancel), color = MaterialTheme.colorScheme.error) }
                 }
             }
         }
         if (item.error.isNotBlank()) GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), tintAlpha = .16f) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Download issue", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.ui_download_issue), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                 Text(item.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tintAlpha = .12f) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("FILE DETAILS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.ui_file_details), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
                 DetailRow("Format", if (item.audio) "MP3 audio" else "Video")
                 DetailRow("Quality", qualityLabel(item.audio, item.quality))
                 DetailRow("File size", if (item.bytes > 0) bytesLabel(item.bytes) else "Available after download")
@@ -862,7 +904,7 @@ class MainActivity : ComponentActivity() {
         if (item.media.playlist && item.media.entries.isNotEmpty()) {
             GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tintAlpha = .10f) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("PLAYLIST CONTENTS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.ui_playlist_contents), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
                     item.media.entries.take(8).forEachIndexed { index, track ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("${index + 1}", modifier = Modifier.width(26.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -877,7 +919,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (item.zipUri.isNotBlank()) OutlinedButton(onClick = onExtract, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text("Extract and import playlist") }
+        if (item.zipUri.isNotBlank()) OutlinedButton(onClick = onExtract, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text(stringResource(R.string.ui_extract_and_import_playlist)) }
         if (item.state == "Completed" && item.uris.isNotEmpty()) PrimaryButton(if (item.audio) "Play now" else "Open video", Icons.Default.PlayArrow, onOpen)
         if (item.zipUri.isNotBlank()) PrimaryButton("Open ZIP", Icons.Default.FolderZip, onZip)
         if (item.state in listOf("Failed", "Cancelled", "Paused", "Interrupted")) PrimaryButton(
@@ -885,13 +927,13 @@ class MainActivity : ComponentActivity() {
             else if (item.media.playlist && item.failedCount > 0) "Retry ${item.failedCount} failed tracks"
             else "Retry download", Icons.Default.Refresh, onResume)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = onCopy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.ContentCopy, null, Modifier.size(18.dp)); Text("Source", Modifier.padding(start = 7.dp)) }
-            OutlinedButton(onClick = onFolder, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp)); Text("Folder", Modifier.padding(start = 7.dp)) }
+            OutlinedButton(onClick = onCopy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.ContentCopy, null, Modifier.size(18.dp)); Text(stringResource(R.string.ui_source), Modifier.padding(start = 7.dp)) }
+            OutlinedButton(onClick = onFolder, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp)); Text(stringResource(R.string.ui_folder), Modifier.padding(start = 7.dp)) }
         }
         if (localFiles.isNotEmpty() && !item.localCopyDeleted) OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error); Text("Delete local copy", Modifier.padding(start = 8.dp), color = MaterialTheme.colorScheme.error)
+            Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error); Text(stringResource(R.string.ui_delete_local_copy), Modifier.padding(start = 8.dp), color = MaterialTheme.colorScheme.error)
         }
-        if (item.terminal || item.state in listOf("Paused", "Interrupted")) TextButton(onClick = onRemove, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.DeleteOutline, null); Text("Remove from history", Modifier.padding(start = 8.dp)) }
+        if (item.terminal || item.state in listOf("Paused", "Interrupted")) TextButton(onClick = onRemove, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.DeleteOutline, null); Text(stringResource(R.string.ui_remove_from_history), Modifier.padding(start = 8.dp)) }
     }
     if (confirmDelete) DeleteLocalCopyDialog(onDismiss = { confirmDelete = false }, onConfirm = { confirmDelete = false; onDeleteLocal() })
 }
@@ -900,7 +942,7 @@ class MainActivity : ComponentActivity() {
     var proxyDialog by remember { mutableStateOf(false) }
     var proxy by remember { mutableStateOf(prefs.proxy) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PagePadding).padding(bottom = LocalMusicBottomPadding.current + 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Preferences", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("settings-title"))
+        Text(stringResource(R.string.ui_preferences), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("settings-title"))
         SettingsGroup("DOWNLOADS") {
             ChoiceRow("Save location", prefs.folderName, Icons.Default.FolderOpen, onFolder)
             SelectSetting("Concurrent downloads", prefs.concurrency.toString(), listOf("1", "2", "3")) { DownloadStore.savePrefs(prefs.copy(concurrency = it.toInt())) }
@@ -926,7 +968,7 @@ class MainActivity : ComponentActivity() {
             DetailRow("FFmpeg / Python / QuickJS", "Bundled · Android engine 0.18.1")
             SelectSetting("Network retries", prefs.retries.toString(), (0..5).map { it.toString() }) { DownloadStore.savePrefs(prefs.copy(retries = it.toInt())) }
             ChoiceRow("Cookies file", if (prefs.cookiesPath.isBlank()) "Optional · Netscape format" else "Imported into private storage", Icons.Default.Cookie, onCookies)
-            if (prefs.cookiesPath.isNotBlank()) TextButton(onClick = { DownloadStore.savePrefs(prefs.copy(cookiesPath = "")) }) { Text("Remove cookies") }
+            if (prefs.cookiesPath.isNotBlank()) TextButton(onClick = { DownloadStore.savePrefs(prefs.copy(cookiesPath = "")) }) { Text(stringResource(R.string.ui_remove_cookies)) }
             ChoiceRow("Proxy", prefs.proxy.ifBlank { "No proxy" }, Icons.Default.Language) { proxyDialog = true }
             ChoiceRow("Music player", "Playback, library and audio effects", Icons.Default.MusicNote, onPlayer)
             ChoiceRow("Download history", "Completed and previous downloads", Icons.Default.History, onHistory)
@@ -934,9 +976,9 @@ class MainActivity : ComponentActivity() {
         }
         Text("Hertix for Android · ${BuildConfig.VERSION_NAME}\nMusic · discovery · playback", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
     }
-    if (proxyDialog) GlassConfirmDialog(onDismissRequest = { proxyDialog = false }, title = { Text("Proxy") }, text = {
-        OutlinedTextField(proxy, { proxy = it }, label = { Text("HTTPS or SOCKS proxy URL") }, placeholder = { Text("http://host:port") }, singleLine = true)
-    }, confirmButton = { TextButton(onClick = { DownloadStore.savePrefs(prefs.copy(proxy = proxy.trim())); proxyDialog = false }) { Text("Save") } }, dismissButton = { TextButton(onClick = { proxyDialog = false }) { Text("Cancel") } })
+    if (proxyDialog) GlassConfirmDialog(onDismissRequest = { proxyDialog = false }, title = { Text(stringResource(R.string.ui_proxy)) }, text = {
+        OutlinedTextField(proxy, { proxy = it }, label = { Text(stringResource(R.string.ui_https_or_socks_proxy_url)) }, placeholder = { Text("http://host:port") }, singleLine = true)
+    }, confirmButton = { TextButton(onClick = { DownloadStore.savePrefs(prefs.copy(proxy = proxy.trim())); proxyDialog = false }) { Text(stringResource(R.string.ui_save)) } }, dismissButton = { TextButton(onClick = { proxyDialog = false }) { Text(stringResource(R.string.ui_cancel)) } })
 }
 
 @Composable private fun StorageScreen(jobs: List<DownloadItem>, prefs: Preferences, onFolder: () -> Unit, onClear: () -> Unit) {
@@ -948,7 +990,7 @@ class MainActivity : ComponentActivity() {
     val total = stats.totalBytes
     val free = stats.availableBytes
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PagePadding).padding(bottom = LocalMusicBottomPadding.current + 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Room for your favorites.", style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.ui_room_for_your_favorites), style = MaterialTheme.typography.headlineSmall)
         CardBlock {
             Label("DEVICE STORAGE")
             Text(bytesLabel(free), fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -964,23 +1006,23 @@ class MainActivity : ComponentActivity() {
             DetailRow("Artwork cache", bytesLabel(storage.artwork))
             DetailRow("Temporary files", bytesLabel(storage.temporary))
             DetailRow("Total tracked app storage", bytesLabel(storage.total))
-            Text("Counts accessible download outputs and app-owned imports. External imported files and outputs removed from history are excluded.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.ui_counts_accessible_download_outputs_and_app_owned), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         CardBlock {
             Label("DOWNLOAD LOCATION")
             Text(prefs.folderName, fontWeight = FontWeight.SemiBold)
             PrimaryButton("Choose folder", Icons.Default.FolderOpen, onFolder)
-            if (prefs.folderUri.isNotBlank()) TextButton(onClick = { DownloadStore.savePrefs(prefs.copy(folderUri = "", folderName = "Downloads / Hertix")) }) { Text("Use default Downloads folder") }
+            if (prefs.folderUri.isNotBlank()) TextButton(onClick = { DownloadStore.savePrefs(prefs.copy(folderUri = "", folderName = "Downloads / Hertix")) }) { Text(stringResource(R.string.ui_use_default_downloads_folder)) }
         }
-        OutlinedButton(onClick = MusicRepository::clearArtwork, modifier = Modifier.fillMaxWidth()) { Text("Clear artwork cache") }
-        OutlinedButton(onClick = onClear, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Icon(Icons.Default.CleaningServices, null); Text("Clear temporary files", Modifier.padding(start = 10.dp)) }
-        Text("Paused and interrupted downloads keep their partial files so they can resume.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(onClick = MusicRepository::clearArtwork, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.ui_clear_artwork_cache)) }
+        OutlinedButton(onClick = onClear, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Icon(Icons.Default.CleaningServices, null); Text(stringResource(R.string.ui_clear_temporary_files), Modifier.padding(start = 10.dp)) }
+        Text(stringResource(R.string.ui_paused_and_interrupted_downloads_keep_their_part), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable private fun LogScreen(jobs: List<DownloadItem>) {
     LazyColumn(contentPadding = PaddingValues(start = PagePadding, end = PagePadding, top = PagePadding, bottom = LocalMusicBottomPadding.current + 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        if (jobs.isEmpty()) item { Text("No download logs yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (jobs.isEmpty()) item { Text(stringResource(R.string.ui_no_download_logs_yet), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(jobs, key = { it.id }) { item -> CardBlock {
             Text(item.media.title, fontWeight = FontWeight.Bold)
             Text("${item.state} · ${item.id}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1038,7 +1080,7 @@ class MainActivity : ComponentActivity() {
 @Composable private fun Thumbnail(url: String, modifier: Modifier) {
     Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
         if (url.isBlank()) Image(painterResource(R.drawable.hertix_symbol), "Hertix", Modifier.size(40.dp))
-        else AsyncImage(model = url, contentDescription = "Media thumbnail", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop, error = painterResource(R.drawable.hertix_symbol))
+        else AsyncImage(model = url, contentDescription = stringResource(R.string.ui_media_thumbnail), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop, error = painterResource(R.drawable.hertix_symbol))
     }
 }
 @Composable private fun EmptyState(title: String, text: String, onHome: () -> Unit) {

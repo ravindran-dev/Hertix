@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.material.icons.Icons
@@ -18,7 +19,7 @@ import androidx.compose.ui.unit.dp
 /** Draw-only motion for the active song; paused tracks do not run an animation. */
 @Composable
 internal fun PlayingNotation(playing:Boolean,modifier:Modifier=Modifier,tint:Color=MobileUi.accent) {
-    if(!playing) {Icon(Icons.Rounded.Pause,"Playback paused",modifier,tint=tint);return}
+    if(!playing) {Icon(Icons.Rounded.Pause,stringResource(R.string.ui_playback_paused),modifier,tint=tint);return}
     val motion=rememberInfiniteTransition(label="Playing equalizer")
     val bars=List(3) {index -> motion.animateFloat(.25f,1f,infiniteRepeatable(tween(440+index*130,easing=LinearEasing),RepeatMode.Reverse,StartOffset(index*120)),label="Equalizer bar $index")}
     Canvas(modifier.semantics {contentDescription="Now playing"}) {

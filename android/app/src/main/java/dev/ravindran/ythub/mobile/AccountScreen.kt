@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -45,13 +46,13 @@ fun AccountScreen(onCloudLibrary: () -> Unit = {}, onSettings: () -> Unit = {}, 
         if (account.userId != null) AccountProfileCard(account, onEdit = { profileName = account.displayName.ifBlank { account.email.substringBefore('@') }; editingProfile = true })
         else Column(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Outlined.Cloud,null,Modifier.size(32.dp),tint=MaterialTheme.colorScheme.primary)
-            Text("Your music, anywhere",style=MaterialTheme.typography.titleLarge)
-            Text("Offline on your phone. Online in your account.",style=MaterialTheme.typography.bodySmall,textAlign=TextAlign.Center,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.ui_your_music_anywhere),style=MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.ui_offline_on_your_phone_online_in_your_account),style=MaterialTheme.typography.bodySmall,textAlign=TextAlign.Center,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
         AccountModule("Offline backup", "Local library safety copy", Icons.Outlined.Cloud) { LocalLibraryBackup() }
         if(!CloudAccount.configured) {
-            Text("Cloud unavailable",style=MaterialTheme.typography.titleLarge)
-            Text("Cloud accounts are unavailable in this build. Your local library, backups and downloads are available.")
+            Text(stringResource(R.string.ui_cloud_unavailable),style=MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.ui_cloud_accounts_are_unavailable_in_this_build_you))
         } else if(account.userId!=null && mode!="New password") {
             AccountModule("Account", "Sign-in and security", Icons.Outlined.Person) {
                 Surface(shape=RoundedCornerShape(15.dp),color=MaterialTheme.colorScheme.surface.copy(alpha=.56f),modifier=Modifier.fillMaxWidth()) {
@@ -83,22 +84,22 @@ fun AccountScreen(onCloudLibrary: () -> Unit = {}, onSettings: () -> Unit = {}, 
             AccountModule("About", "Version and diagnostics", Icons.Outlined.Info) {
                 AccountActionButton("About Hertix", Icons.Outlined.Info, onAbout, subtitle = "Version ${BuildConfig.VERSION_NAME}", forward = true)
             }
-            if(deleting) GlassConfirmDialog(onDismissRequest={if(!busy)deleting=false},title={Text("Permanently delete account?")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                Text("Your cloud files, playlists and metadata will be deleted. Local downloaded files remain. This cannot be undone.")
-                OutlinedTextField(confirmation,{confirmation=it},label={Text("Type DELETE MY ACCOUNT")})
-                OutlinedTextField(password,{password=it},label={Text("Current password")},visualTransformation=PasswordVisualTransformation())
+            if(deleting) GlassConfirmDialog(onDismissRequest={if(!busy)deleting=false},title={Text(stringResource(R.string.ui_permanently_delete_account))},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.ui_your_cloud_files_playlists_and_metadata_will_be))
+                OutlinedTextField(confirmation,{confirmation=it},label={Text(stringResource(R.string.ui_type_delete_my_account))})
+                OutlinedTextField(password,{password=it},label={Text(stringResource(R.string.ui_current_password))},visualTransformation=PasswordVisualTransformation())
             }},confirmButton={TextButton(enabled=!busy&&confirmation=="DELETE MY ACCOUNT"&&password.isNotEmpty(),onClick={action {
                 CloudAccount.api("/functions/v1/account-files","POST",json("action" to "delete-account","confirmation" to confirmation,"password" to password))
                 CloudAccount.forgetDeletedAccount();deleting=false;message="Account deleted. Local files remain."
-            }}){Text("Delete permanently")}},dismissButton={TextButton(enabled=!busy,onClick={deleting=false;password=""}){Text("Cancel")}})
+            }}){Text(stringResource(R.string.ui_delete_permanently))}},dismissButton={TextButton(enabled=!busy,onClick={deleting=false;password=""}){Text(stringResource(R.string.ui_cancel))}})
         } else {
             Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.surfaceContainer,modifier=Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text(mode,style=MaterialTheme.typography.titleLarge)
-            if(mode!="New password") OutlinedTextField(email,{email=it},label={Text("Email address")},leadingIcon={Icon(Icons.Outlined.Email,null)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email),singleLine=true,modifier=Modifier.fillMaxWidth())
-            if(mode=="Create account") OutlinedTextField(name,{name=it.take(100)},label={Text("Display name")},leadingIcon={Icon(Icons.Outlined.Person,null)},singleLine=true,modifier=Modifier.fillMaxWidth())
-            if(mode in listOf("Sign in","Create account","New password")) OutlinedTextField(password,{password=it},label={Text("Password")},leadingIcon={Icon(Icons.Outlined.Lock,null)},supportingText={if(mode!="Sign in") Text("At least 12 characters")},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
-            if(mode in listOf("Verify email","Recovery")) OutlinedTextField(code,{code=it.trim()},label={Text("Email code")},leadingIcon={Icon(Icons.Outlined.Pin,null)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true,modifier=Modifier.fillMaxWidth())
+            if(mode!="New password") OutlinedTextField(email,{email=it},label={Text(stringResource(R.string.ui_email_address))},leadingIcon={Icon(Icons.Outlined.Email,null)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email),singleLine=true,modifier=Modifier.fillMaxWidth())
+            if(mode=="Create account") OutlinedTextField(name,{name=it.take(100)},label={Text(stringResource(R.string.ui_display_name))},leadingIcon={Icon(Icons.Outlined.Person,null)},singleLine=true,modifier=Modifier.fillMaxWidth())
+            if(mode in listOf("Sign in","Create account","New password")) OutlinedTextField(password,{password=it},label={Text(stringResource(R.string.ui_password))},leadingIcon={Icon(Icons.Outlined.Lock,null)},supportingText={if(mode!="Sign in") Text(stringResource(R.string.ui_at_least_12_characters))},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
+            if(mode in listOf("Verify email","Recovery")) OutlinedTextField(code,{code=it.trim()},label={Text(stringResource(R.string.ui_email_code))},leadingIcon={Icon(Icons.Outlined.Pin,null)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true,modifier=Modifier.fillMaxWidth())
             Button(onClick={action {
                 when(mode) {
                     "Sign in" -> CloudAccount.signIn(email,password)
@@ -108,14 +109,14 @@ fun AccountScreen(onCloudLibrary: () -> Unit = {}, onSettings: () -> Unit = {}, 
                     "New password" -> {CloudAccount.password(password);mode="Sign in";message="Password updated"}
                 }
             }},enabled=!busy && account.status!="Initializing",modifier=Modifier.fillMaxWidth()) { Text(if(busy) "Please wait…" else if(mode=="Recovery" && code.isBlank()) "Send recovery code" else mode) }
-            Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {TextButton(onClick={mode=if(mode=="Sign in") "Create account" else "Sign in";code=""},enabled=!busy) {Text(if(mode=="Sign in") "Create account" else "Back to sign in")};TextButton(onClick={mode="Recovery";code=""},enabled=!busy) {Text("Forgot password?")}}
-            if(mode=="Verify email") TextButton(onClick={action {CloudAccount.sendCode(email,false);message="If eligible, a new code has been sent."}},enabled=!busy) {Text("Resend code")}
-            Text("Local playback and downloads work without an account.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,textAlign=TextAlign.Center)
+            Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {TextButton(onClick={mode=if(mode=="Sign in") "Create account" else "Sign in";code=""},enabled=!busy) {Text(if(mode=="Sign in") "Create account" else "Back to sign in")};TextButton(onClick={mode="Recovery";code=""},enabled=!busy) {Text(stringResource(R.string.ui_forgot_password))}}
+            if(mode=="Verify email") TextButton(onClick={action {CloudAccount.sendCode(email,false);message="If eligible, a new code has been sent."}},enabled=!busy) {Text(stringResource(R.string.ui_resend_code))}
+            Text(stringResource(R.string.ui_local_playback_and_downloads_work_without_an_acc),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,textAlign=TextAlign.Center)
             } }
         }
         if(message.isNotBlank()) Text(message,color=MaterialTheme.colorScheme.primary)
         if(account.message.isNotBlank()) Text(account.message)
-        if(editingProfile) GlassConfirmDialog(onDismissRequest={if(!busy)editingProfile=false},title={Text("Edit profile")},text={OutlinedTextField(profileName,{profileName=it.take(100)},label={Text("Display name")},singleLine=true)},confirmButton={TextButton(enabled=!busy&&profileName.isNotBlank(),onClick={action {CloudAccount.updateDisplayName(profileName);editingProfile=false;message="Profile updated"}}){Text(if(busy)"Saving…" else "Save")}},dismissButton={TextButton(enabled=!busy,onClick={editingProfile=false}){Text("Cancel")}})
+        if(editingProfile) GlassConfirmDialog(onDismissRequest={if(!busy)editingProfile=false},title={Text(stringResource(R.string.ui_edit_profile))},text={OutlinedTextField(profileName,{profileName=it.take(100)},label={Text(stringResource(R.string.ui_display_name))},singleLine=true)},confirmButton={TextButton(enabled=!busy&&profileName.isNotBlank(),onClick={action {CloudAccount.updateDisplayName(profileName);editingProfile=false;message="Profile updated"}}){Text(if(busy)"Saving…" else "Save")}},dismissButton={TextButton(enabled=!busy,onClick={editingProfile=false}){Text(stringResource(R.string.ui_cancel))}})
         Spacer(Modifier.height(LocalMusicBottomPadding.current + 20.dp))
     }
     }

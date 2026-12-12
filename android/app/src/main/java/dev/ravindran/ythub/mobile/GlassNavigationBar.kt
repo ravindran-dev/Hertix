@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import android.os.Build
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.Animatable
@@ -168,10 +169,12 @@ internal fun FloatingPlaybackDock(destination: String, onExplore: () -> Unit, on
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     tabs.forEach { (label, icon, action) ->
                         val active = destination == label
+                        // The English label stays the identifier; only what is shown and read out is translated.
+                        val shown = stringResource(when (label) { "Home" -> R.string.nav_home; "Explore" -> R.string.nav_explore; "Library" -> R.string.nav_library; else -> R.string.nav_search })
                         val ink = (if(dark) Color.White else Color.Black).copy(alpha = if(active) 1f else .65f)
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(50)).semantics { selected = active }.glassTouch(action).padding(vertical = 5.dp).testTag("nav-$label"), horizontalAlignment = Alignment.CenterHorizontally) {
-                            if (label == "Library") LibraryTabGlyph(ink) else Icon(icon, label, Modifier.size(28.dp), tint = ink)
-                            Text(label, fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)
+                            if (label == "Library") LibraryTabGlyph(ink) else Icon(icon, shown, Modifier.size(28.dp), tint = ink)
+                            Text(shown, fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)
                         }
                     }
                 }
@@ -182,7 +185,8 @@ internal fun FloatingPlaybackDock(destination: String, onExplore: () -> Unit, on
 
 @Composable
 private fun LibraryTabGlyph(tint: Color) {
-    Canvas(Modifier.size(28.dp).semantics { contentDescription = "Library" }) {
+    val library = stringResource(R.string.nav_library)
+    Canvas(Modifier.size(28.dp).semantics { contentDescription = library }) {
         scale(size.width / 512f, size.height / 512f, Offset.Zero) { drawPath(HertixLibraryTabPath, tint) }
     }
 }

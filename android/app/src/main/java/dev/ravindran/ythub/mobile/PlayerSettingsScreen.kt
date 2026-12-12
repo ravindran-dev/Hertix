@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -24,17 +25,19 @@ import kotlin.math.roundToInt
     val prefs = state.settings
     val scope = rememberCoroutineScope()
     var confirmation by remember { mutableStateOf("") }
+    var naming by remember { mutableStateOf(false) }
+    var presetName by remember { mutableStateOf("") }
     fun change(transform: (PlayerPreferences) -> PlayerPreferences) { MusicRepository.settings(transform(MusicRepository.state.value.settings)) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = if (audioOnly) 32.dp else LocalMusicBottomPadding.current + 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!audioOnly) {
-            Text("Make every listen yours.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))
-            MusicSettingsSection("Playback", "Speed, position and skip controls", true) {
-                MusicToggle("Remember playback position", prefs.rememberPosition) { value -> change { it.copy(rememberPosition = value) } }
-                MusicToggle("Restore last track on launch", prefs.restoreTrack) { value -> change { it.copy(restoreTrack = value) } }
+            Text(stringResource(R.string.ui_make_every_listen_yours), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))
+            MusicSettingsSection(stringResource(R.string.ui_playback), stringResource(R.string.ui_speed_position_and_skip_controls), true) {
+                MusicToggle(stringResource(R.string.ui_remember_playback_position), prefs.rememberPosition) { value -> change { it.copy(rememberPosition = value) } }
+                MusicToggle(stringResource(R.string.ui_restore_last_track_on_launch), prefs.restoreTrack) { value -> change { it.copy(restoreTrack = value) } }
                 MusicChoice("Speed", "${prefs.speed}x", listOf("0.5", "0.75", "1.0", "1.25", "1.5", "1.75", "2.0"), { value -> change { it.copy(speed = value.toFloat()) } })
                 MusicChoice("Skip forward", "${prefs.skipForward}s", listOf("5", "10", "15", "30", "60"), { value -> change { it.copy(skipForward = value.toInt()) } })
                 MusicChoice("Skip backward", "${prefs.skipBackward}s", listOf("5", "10", "15", "30", "60"), { value -> change { it.copy(skipBackward = value.toInt()) } })
-                MusicToggle("Crossfade", prefs.crossfadeSeconds > 0) { enabled ->
+                MusicToggle(stringResource(R.string.ui_crossfade), prefs.crossfadeSeconds > 0) { enabled ->
                     change { it.copy(crossfadeSeconds = if (enabled) it.crossfadeSeconds.takeIf { s -> s > 0 } ?: 5 else 0) }
                 }
                 if (prefs.crossfadeSeconds > 0) {
@@ -52,15 +55,24 @@ import kotlin.math.roundToInt
                     else "Gapless playback is active when supported by the audio format and decoder.",
                     style = MaterialTheme.typography.bodySmall
                 )
+                MusicToggle(stringResource(R.string.ui_skip_silence), prefs.skipSilence) { value -> change { it.copy(skipSilence = value) } }
+                if (prefs.skipSilence) Text(stringResource(R.string.ui_long_silent_passages_are_shortened_including_int), style = MaterialTheme.typography.bodySmall)
+                MusicToggle(stringResource(R.string.ui_volume_normalization_replaygain), prefs.replayGain) { value -> change { it.copy(replayGain = value) } }
+                if (prefs.replayGain) Text(stringResource(R.string.ui_turns_down_loud_tracks_that_carry_replaygain_tag), style = MaterialTheme.typography.bodySmall)
             }
         }
-        MusicSettingsSection("Audio Effects", "Equalizer and bass boost", audioOnly) {
-            MusicToggle("Equalizer", prefs.equalizer, playback.effectsAvailable) { value -> change { it.copy(equalizer = value) } }
-            if (!playback.effectsAvailable) Text("Start a track to detect this device’s equalizer. Some output routes do not support effects.", style = MaterialTheme.typography.bodySmall)
+        MusicSettingsSection(stringResource(R.string.ui_audio_effects), stringResource(R.string.ui_equalizer_and_bass_boost), audioOnly) {
+            MusicToggle(stringResource(R.string.ui_equalizer), prefs.equalizer, playback.effectsAvailable) { value -> change { it.copy(equalizer = value) } }
+            if (!playback.effectsAvailable) Text(stringResource(R.string.ui_start_a_track_to_detect_this_device_s_equalizer), style = MaterialTheme.typography.bodySmall)
             if (playback.effectsAvailable) {
-                MusicChoice("Preset", prefs.preset, listOf("Flat", "Custom") + playback.equalizerPresets, { value -> change { it.copy(preset = value) } })
+                MusicChoice("Preset", prefs.preset, listOf("Flat", "Custom") + playback.equalizerPresets + prefs.eqPresets.keys, { value -> change { it.copy(preset = value) } })
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { change { it.copy(preset = "Flat") } }) { Text(stringResource(R.string.ui_reset)) }
+                    TextButton(onClick = { presetName = "" ; naming = true }, enabled = prefs.equalizer) { Text(stringResource(R.string.ui_save_preset)) }
+                    if (prefs.preset in prefs.eqPresets) TextButton(onClick = { change { it.copy(eqPresets = it.eqPresets - it.preset, preset = "Flat") } }) { Text(stringResource(R.string.ui_delete_preset)) }
+                }
                 playback.equalizerBands.forEachIndexed { index, hz ->
-                    val levels = List(playback.equalizerBands.size) { band -> if (prefs.preset == "Custom") prefs.bands.getOrElse(band) { 0 } else playback.equalizerLevels.getOrElse(band) { 0 } }
+                    val levels = if (prefs.preset == "Custom") EqBands.resample(prefs.bands, playback.equalizerBands.size) else List(playback.equalizerBands.size) { band -> playback.equalizerLevels.getOrElse(band) { 0 } }
                     Text("$hz Hz · ${levels[index] / 100f} dB", style = MaterialTheme.typography.labelMedium)
                     Slider(value = levels[index].toFloat().coerceIn(playback.equalizerRange.first.toFloat(), playback.equalizerRange.second.toFloat()), valueRange = playback.equalizerRange.first.toFloat()..playback.equalizerRange.second.toFloat(), enabled = prefs.equalizer,
                         onValueChange = { value -> change { it.copy(preset = "Custom", bands = levels.toMutableList().apply { set(index, value.toInt()) }) } }, modifier = Modifier.semantics { contentDescription = "$hz Hz equalizer gain" })
@@ -68,51 +80,62 @@ import kotlin.math.roundToInt
             }
             Text("Bass boost${if (!playback.bassAvailable) " · unavailable on this device or route" else ""}")
             Slider(value = prefs.bass.toFloat(), onValueChange = { value -> change { it.copy(bass = value.toInt()) } }, valueRange = 0f..1000f, enabled = playback.bassAvailable, modifier = Modifier.semantics { contentDescription = "Bass boost strength" })
-            Text("Spatial effects and loudness normalization are unavailable. Audio routing follows Android’s media output controls.", style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.ui_spatial_effects_are_unavailable_audio_routing_fo), style = MaterialTheme.typography.bodySmall)
         }
         if (!audioOnly) {
-            MusicSettingsSection("Queue and Playlists", "Next-track behavior and downloaded playlists") {
-                MusicToggle("Play next automatically", prefs.autoNext) { value -> change { it.copy(autoNext = value) } }
-                MusicToggle("Create downloaded playlists", prefs.downloadPlaylists) { value -> change { it.copy(downloadPlaylists = value) } }
-                Text("Save and reorder the current queue from Now Playing → Queue.", style = MaterialTheme.typography.bodySmall)
+            MusicSettingsSection(stringResource(R.string.ui_queue_and_playlists), stringResource(R.string.ui_next_track_behavior_and_downloaded_playlists)) {
+                MusicToggle(stringResource(R.string.ui_play_next_automatically), prefs.autoNext) { value -> change { it.copy(autoNext = value) } }
+                MusicToggle(stringResource(R.string.ui_create_downloaded_playlists), prefs.downloadPlaylists) { value -> change { it.copy(downloadPlaylists = value) } }
+                Text(stringResource(R.string.ui_save_and_reorder_the_current_queue_from_now_play), style = MaterialTheme.typography.bodySmall)
             }
-            MusicSettingsSection("Background Playback", "Keep listening when you leave Hertix") {
-                MusicToggle("Continue in background", prefs.background) { value -> change { it.copy(background = value) } }
-                Text("Android handles interruptions, audio focus and headphone unplug events. Lock-screen controls use the same playback session.", style = MaterialTheme.typography.bodySmall)
+            MusicSettingsSection(stringResource(R.string.ui_background_playback), stringResource(R.string.ui_keep_listening_when_you_leave_hertix)) {
+                MusicToggle(stringResource(R.string.ui_continue_in_background), prefs.background) { value -> change { it.copy(background = value) } }
+                Text(stringResource(R.string.ui_android_handles_interruptions_audio_focus_and_he), style = MaterialTheme.typography.bodySmall)
             }
-            MusicSettingsSection("Notifications", "Download completion and playlist readiness") {
-                MusicToggle("Download completion notifications", downloads.notifications) { DownloadStore.savePrefs(DownloadStore.prefs.value.copy(notifications = it)) }
-                MusicToggle("Notify when playlist is ready", prefs.notifyPlaylist) { value -> change { it.copy(notifyPlaylist = value) } }
-                Text("Android notification permission and system channel settings also apply.", style = MaterialTheme.typography.bodySmall)
+            MusicSettingsSection(stringResource(R.string.ui_notifications), stringResource(R.string.ui_download_completion_and_playlist_readiness)) {
+                MusicToggle(stringResource(R.string.ui_download_completion_notifications), downloads.notifications) { DownloadStore.savePrefs(DownloadStore.prefs.value.copy(notifications = it)) }
+                MusicToggle(stringResource(R.string.ui_notify_when_playlist_is_ready), prefs.notifyPlaylist) { value -> change { it.copy(notifyPlaylist = value) } }
+                Text(stringResource(R.string.ui_android_notification_permission_and_system_chann), style = MaterialTheme.typography.bodySmall)
             }
-            MusicSettingsSection("Library and Scanning", "Import behavior and library appearance") {
-                MusicToggle("Automatically add completed audio", prefs.autoAdd) { value -> change { it.copy(autoAdd = value) } }
-                MusicToggle("Play after an audio download", prefs.autoPlayDownload) { value -> change { it.copy(autoPlayDownload = value) } }
+            MusicSettingsSection(stringResource(R.string.ui_library_and_scanning), stringResource(R.string.ui_import_behavior_and_library_appearance)) {
+                MusicToggle(stringResource(R.string.ui_automatically_add_completed_audio), prefs.autoAdd) { value -> change { it.copy(autoAdd = value) } }
+                MusicToggle(stringResource(R.string.ui_play_after_an_audio_download), prefs.autoPlayDownload) { value -> change { it.copy(autoPlayDownload = value) } }
                 MusicChoice("Library layout", prefs.libraryLayout, listOf("Grid", "Compact"), { value -> change { it.copy(libraryLayout = value) } })
                 OutlinedButton(onClick = { scope.launch { MusicRepository.rescan(true) } }, enabled = !scanning, modifier = Modifier.fillMaxWidth()) { Text(if (scanning) "Scanning…" else "Rescan local library") }
-                Text("Import audio or ZIP playlists from Library. Scanning never deletes source files.", style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.ui_import_audio_or_zip_playlists_from_library_scann), style = MaterialTheme.typography.bodySmall)
             }
-            MusicSettingsSection("Storage", "Artwork cache and temporary downloads") {
-                TextButton(onClick = onStorage) { Text("Open storage overview") }
-                TextButton(onClick = { confirmation = "Clear artwork cache" }) { Text("Clear artwork cache") }
-                TextButton(onClick = { confirmation = "Clear temporary files" }) { Text("Clear temporary files") }
+            MusicSettingsSection(stringResource(R.string.ui_storage), stringResource(R.string.ui_artwork_cache_and_temporary_downloads)) {
+                TextButton(onClick = onStorage) { Text(stringResource(R.string.ui_open_storage_overview)) }
+                TextButton(onClick = { confirmation = "Clear artwork cache" }) { Text(stringResource(R.string.ui_clear_artwork_cache)) }
+                TextButton(onClick = { confirmation = "Clear temporary files" }) { Text(stringResource(R.string.ui_clear_temporary_files)) }
             }
-            MusicSettingsSection("Privacy and Data", "Local listening history and saved preferences") {
-                Text("Your library, playlists and listening history stay on this device. Lyrics use local files.", style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { confirmation = "Clear playback history" }) { Text("Clear playback history") }
-                TextButton(onClick = { confirmation = "Reset player preferences" }) { Text("Reset player preferences") }
+            MusicSettingsSection(stringResource(R.string.ui_privacy_and_data), stringResource(R.string.ui_local_listening_history_and_saved_preferences)) {
+                MusicToggle(stringResource(R.string.ui_offer_to_download_copied_links), prefs.clipboardLinks) { value -> change { it.copy(clipboardLinks = value) } }
+                Text(stringResource(R.string.ui_off_by_default_when_on_hertix_reads_the_clipboar), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.ui_your_library_playlists_and_listening_history_are), style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { confirmation = "Clear playback history" }) { Text(stringResource(R.string.ui_clear_playback_history)) }
+                TextButton(onClick = { confirmation = "Reset player preferences" }) { Text(stringResource(R.string.ui_reset_player_preferences)) }
             }
         }
     }
-    if (confirmation.isNotBlank()) GlassConfirmDialog(onDismissRequest = { confirmation = "" }, title = { Text("$confirmation?") }, text = { Text("Your songs and playlists will be kept.") },
-        dismissButton = { TextButton(onClick = { confirmation = "" }) { Text("Cancel") } }, confirmButton = { TextButton(onClick = {
+    if (naming) GlassConfirmDialog(onDismissRequest = { naming = false }, title = { Text(stringResource(R.string.ui_save_equalizer_preset)) },
+        text = { OutlinedTextField(presetName, { presetName = it.take(24) }, label = { Text(stringResource(R.string.ui_preset_name)) }, singleLine = true) },
+        dismissButton = { TextButton(onClick = { naming = false }) { Text(stringResource(R.string.ui_cancel)) } },
+        confirmButton = {
+            val name = presetName.trim()
+            TextButton(enabled = name.isNotEmpty() && name !in listOf("Flat", "Custom") && name !in playback.equalizerPresets, onClick = {
+                change { it.copy(eqPresets = it.eqPresets + (name to playback.equalizerLevels), preset = name) }; naming = false
+            }) { Text(stringResource(R.string.ui_save)) }
+        })
+    if (confirmation.isNotBlank()) GlassConfirmDialog(onDismissRequest = { confirmation = "" }, title = { Text("$confirmation?") }, text = { Text(stringResource(R.string.ui_your_songs_and_playlists_will_be_kept)) },
+        dismissButton = { TextButton(onClick = { confirmation = "" }) { Text(stringResource(R.string.ui_cancel)) } }, confirmButton = { TextButton(onClick = {
             when (confirmation) {
                 "Clear artwork cache" -> MusicRepository.clearArtwork()
-                "Clear playback history" -> MusicRepository.update { it.copy(history = emptyMap()) }
+                "Clear playback history" -> MusicRepository.update { it.copy(history = emptyMap(), listening = emptyMap()) }
                 "Reset player preferences" -> MusicRepository.settings(PlayerPreferences())
                 "Clear temporary files" -> scope.launch { runCatching { withContext(Dispatchers.IO) { DownloadStore.clearTemporary() } }.onFailure { MusicRepository.message.value = it.message } }
             }; confirmation = ""
-        }) { Text("Confirm") } })
+        }) { Text(stringResource(R.string.ui_confirm)) } })
 }
 @Composable private fun MusicToggle(title: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {

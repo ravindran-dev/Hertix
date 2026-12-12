@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_title">Analytics</string>
+    <string name="stats_week">Week</string>
+    <string name="stats_month">Month</string>
+    <string name="stats_year">Year</string>
+    <string name="stats_time_listened">Time listened</string>
+    <string name="stats_up">▲ %1$d%% more than the period before</string>
+    <string name="stats_down">▼ %1$d%% less than the period before</string>
+    <string name="stats_play_recap">Play recap</string>
+    <string name="stats_songs">Songs</string>
+    <string name="stats_artists">Artists</string>
+    <string name="stats_streak">Day streak</string>
+    <string name="stats_top_songs">Top songs</string>
+    <string name="stats_top_artists">Top artists</string>
+    <string name="stats_top_albums">Top albums</string>
+    <string name="stats_activity">Listening activity</string>
+    <string name="stats_resume">Resume recap</string>
+    <string name="stats_close">Close</string>
+    <string name="stats_you_listened">You listened for</string>
+    <string name="stats_songs_days">Songs: %1$d · Days: %2$d</string>
+    <string name="stats_top_song">Your top song</string>
+    <string name="stats_top_artist">Your top artist</string>
+    <string name="stats_preview">Preview of the image to share</string>
+    <string name="stats_share">Share this image</string>
+    <string name="stats_all_time">All time</string>
+    <string name="stats_plays">Songs played</string>
+    <string name="stats_favorites">Favorites</string>
+    <string name="stats_history_note">From your play history, which counts plays, not time.</string>
+    <string name="stats_time_since">Listening time is recorded from %1$s.</string>
+    <string name="stats_you_played">You played</string>
+    <string name="stats_different_songs">Different songs: %1$d</string>
+    <string name="stats_download">Download</string>
+    <string name="stats_saved">Saved ✓</string>
+    <string name="stats_celebrate_title">Your year in music is here</string>
+    <string name="stats_celebrate_body">%1$s across %2$d songs. See what you loved most.</string>
+    <string name="stats_year_card">Your %1$d recap</string>
+    <string name="stats_updates_until">Updates until 31 December</string>
+</resources>

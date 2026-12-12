@@ -1,0 +1,9 @@
+<resources>
+    <string name="playback_channel_name">இயக்கம்</string>
+    <string name="widget_name">HERTIX பிளேயர்</string>
+    <string name="widget_description">முகப்புத் திரையிலிருந்து HERTIX இசை இயக்கத்தைக் கட்டுப்படுத்துங்கள்</string>
+    <string name="shortcut_player">இப்போது இயங்குகிறது</string>
+    <string name="shortcut_library">நூலகம்</string>
+    <string name="shortcut_playlists">பிளேலிஸ்ட்கள்</string>
+    <string name="shortcut_downloads">பதிவிறக்கங்கள்</string>
+</resources>

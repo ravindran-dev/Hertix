@@ -14,21 +14,26 @@ data class LocalTrack(
     val sourceVideoUrl: String? = ""
 )
 data class LocalPlaylist(val id: String = UUID.randomUUID().toString(), val name: String, val tracks: List<String> = emptyList(), val downloadId: String? = null, val sourceTracks: List<String>? = null)
-data class PlayRecord(val count: Int = 0, val lastPlayed: Long = 0)
+data class PlayRecord(val count: Int = 0, val lastPlayed: Long = 0, val skips: Int = 0)
 data class PlayerPreferences(
     val autoAdd: Boolean = true, val autoPlayDownload: Boolean = false, val downloadPlaylists: Boolean = true,
     val notifyPlaylist: Boolean = true, val rememberPosition: Boolean = true, val restoreTrack: Boolean = true,
     val autoNext: Boolean = true, val background: Boolean = true, val speed: Float = 1f,
     val skipForward: Int = 10, val skipBackward: Int = 10, val libraryLayout: String = "Grid", val songsLayout: String = "Compact",
     val equalizer: Boolean = false, val preset: String = "Flat", val bands: List<Int> = emptyList(), val bass: Int = 0,
-    val crossfadeSeconds: Int = 0
+    val crossfadeSeconds: Int = 0, val skipSilence: Boolean = false, val replayGain: Boolean = false,
+    val eqPresets: Map<String, List<Int>> = emptyMap(), val clipboardLinks: Boolean = false
 )
 data class MusicState(
     val version: Int = 2, val tracks: List<LocalTrack> = emptyList(), val playlists: List<LocalPlaylist> = emptyList(),
     val favorites: Set<String> = emptySet(), val hidden: Set<String> = emptySet(),
     val history: Map<String, PlayRecord> = emptyMap(), val queue: List<String> = emptyList(),
     val queueIndex: Int = 0, val position: Long = 0, val repeat: Int = 0, val shuffle: Boolean = false,
-    val settings: PlayerPreferences = PlayerPreferences()
+    val settings: PlayerPreferences = PlayerPreferences(),
+    /** Per-track lyric timing correction; positive shows lines earlier. */
+    val lyricOffsets: Map<String, Long> = emptyMap(),
+    /** ISO day -> track id -> milliseconds actually heard. */
+    val listening: Map<String, Map<String, Long>> = emptyMap()
 )
 data class PlaybackSnapshot(
     val track: LocalTrack? = null, val playing: Boolean = false, val position: Long = 0, val duration: Long = 0,
@@ -87,12 +92,15 @@ object MusicRules {
 }
 data class LyricLine(val timeMs: Long, val text: String)
 fun parseLyrics(text: String): List<LyricLine> {
+    // The LRC [offset:] header shifts every line; a positive value shows lyrics earlier.
+    val offset = Regex("\\[offset:\\s*([+-]?\\d+)\\s*]", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+    val words = Regex("<\\d+:\\d{2}(?:[.:]\\d{1,3})?>")
     val tag = Regex("\\[(\\d+):(\\d{2})(?:[.:](\\d{1,3}))?]")
     return text.lines().flatMap { line ->
         val matches = tag.findAll(line).toList()
         matches.map { match ->
             val fraction = match.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0
-            LyricLine(match.groupValues[1].toLong() * 60000 + match.groupValues[2].toLong() * 1000 + fraction, line.replace(tag, "").trim())
+            LyricLine((match.groupValues[1].toLong() * 60000 + match.groupValues[2].toLong() * 1000 + fraction - offset).coerceAtLeast(0), line.replace(tag, "").replace(words, "").trim())
         }
     }.sortedBy { it.timeMs }
 }

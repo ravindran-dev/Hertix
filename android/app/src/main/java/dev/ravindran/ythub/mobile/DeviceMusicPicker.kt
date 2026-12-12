@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
@@ -119,8 +120,8 @@ internal object DeviceMusicCatalog {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             GlassControlSurface(Modifier.size(44.dp), shape = MaterialTheme.shapes.large) { GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back to library", { if (!busy) onDismiss() }) }
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                Text("Phone music", style = MaterialTheme.typography.titleLarge)
-                Text("Add audio saved on this device", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(stringResource(R.string.ui_phone_music), style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.ui_add_audio_saved_on_this_device), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
             if (access) Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceVariant) {
                 Text("${songs.size}", Modifier.padding(horizontal = 12.dp, vertical = 7.dp), style = MaterialTheme.typography.labelLarge)
@@ -133,23 +134,23 @@ internal object DeviceMusicCatalog {
                 GlassControlSurface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Allow access to your audio", style = MaterialTheme.typography.titleMedium)
-                        Text("Hertix reads your device’s music list so you can choose which songs to add.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Button(onClick = { permission.launch(DeviceMusicCatalog.permission) }, modifier = Modifier.fillMaxWidth()) { Text("Allow music access") }
-                        TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }, modifier = Modifier.fillMaxWidth()) { Text("Open app permissions") }
+                        Text(stringResource(R.string.ui_allow_access_to_your_audio), style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.ui_hertix_reads_your_device_s_music_list_so_you_can), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = { permission.launch(DeviceMusicCatalog.permission) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.ui_allow_music_access)) }
+                        TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.ui_open_app_permissions)) }
                     }
                 }
                 Spacer(Modifier.weight(1f))
             } else {
-                OutlinedTextField(search, { search = it }, placeholder = { Text("Search songs or artists") }, leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge)
+                OutlinedTextField(search, { search = it }, placeholder = { Text(stringResource(R.string.ui_search_songs_or_artists)) }, leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("${visible.size} songs", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = { selected = if (visible.all { it.uri in selected || it.uri in already }) selected - visible.map { it.uri }.toSet() else selected + visible.filter { it.uri !in already }.map { it.uri } }) {
-                        Icon(Icons.Rounded.SelectAll, null, Modifier.size(18.dp)); Text("Select visible")
+                        Icon(Icons.Rounded.SelectAll, null, Modifier.size(18.dp)); Text(stringResource(R.string.ui_select_visible))
                     }
                 }
                 if (loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error); TextButton(onClick = { revision++ }) { Text("Try again") } }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error); TextButton(onClick = { revision++ }) { Text(stringResource(R.string.ui_try_again)) } }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("phone-music-list"), verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
                     if (visible.isEmpty() && !loading && error == null) item { Text(if (query.isBlank()) "No audio found yet. You can also choose a file below." else "No matching songs.", Modifier.padding(vertical = 20.dp)) }
                     items(visible, key = { it.uri }, contentType = { "phone-song" }) { song ->
@@ -168,7 +169,7 @@ internal object DeviceMusicCatalog {
                                     Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(if (added) "Already in playlist" else "${song.artist} · ${durationLabel(song.durationMs / 1000)}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                if (added) Icon(Icons.Rounded.Check, "Already added", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (added) Icon(Icons.Rounded.Check, stringResource(R.string.ui_already_added), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 else Checkbox(checked, { toggle() }, enabled = !busy)
                             }
                         }
@@ -177,7 +178,7 @@ internal object DeviceMusicCatalog {
             }
         }
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            OutlinedButton(onClick = onChooseFiles, enabled = !busy, modifier = Modifier.weight(.78f).heightIn(min = 48.dp), shape = MaterialTheme.shapes.extraLarge) { Text("Browse files", maxLines = 1) }
+            OutlinedButton(onClick = onChooseFiles, enabled = !busy, modifier = Modifier.weight(.78f).heightIn(min = 48.dp), shape = MaterialTheme.shapes.extraLarge) { Text(stringResource(R.string.ui_browse_files), maxLines = 1) }
             Button(onClick = {
                 busy = true
                 scope.launch {
