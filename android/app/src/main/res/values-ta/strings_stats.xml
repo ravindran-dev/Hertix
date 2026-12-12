@@ -36,4 +36,7 @@
     <string name="stats_celebrate_body">%2$d பாடல்களில் %1$s. நீங்கள் அதிகம் ரசித்ததைப் பாருங்கள்.</string>
     <string name="stats_year_card">உங்கள் %1$d சுருக்கம்</string>
     <string name="stats_updates_until">டிசம்பர் 31 வரை புதுப்பிக்கப்படும்</string>
+    <string name="stats_lyric_sync_hint">நேரம் பொருந்தவில்லையா? பாடப்படும் வரியை அழுத்திப் பிடிக்கவும்.</string>
+    <string name="stats_lyric_other">வேறு பதிப்பு</string>
+    <string name="stats_lyric_sync_label">இந்த வரிக்கு ஒத்திசை</string>
 </resources>

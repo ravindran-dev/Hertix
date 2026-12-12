@@ -183,6 +183,11 @@ class SongQueryTest {
         assertTrue(SongQuery.progresses(listOf(1_000, 2_000, 2_000, 4_000)))
     }
 
+    @Test fun theTypicalTimingBeatsAnOddOne() {
+        assertEquals(31_900L, listOf(12_000L, 31_700L, 31_900L, 32_000L, 60_000L).let { it[SongQuery.typical(it)] })
+        assertEquals(0, SongQuery.typical(listOf(5L)))
+    }
+
     @Test fun ordinaryTitlesAreNotChanged() {
         assertEquals(listOf("Blinding Lights"), SongQuery.candidates("Blinding Lights").map { it.title })
         assertEquals("Video Games", first("Video Games"))

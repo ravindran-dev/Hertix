@@ -12,7 +12,7 @@ Hertix checks the latest stable release in the existing `ravindran-dev/Hertix` r
 
 ## v1.0.28
 
-- Lyrics lookup cleans upload-style titles before querying providers. No data or permission changes.
+- Lyrics lookup cleans upload-style titles before querying providers, prefers same-length copies, and adds hold-to-sync. No data or permission changes.
 
 ## v1.0.27
 

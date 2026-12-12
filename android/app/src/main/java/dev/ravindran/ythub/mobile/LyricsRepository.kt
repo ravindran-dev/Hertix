@@ -90,6 +90,10 @@ internal object LyricsRepository {
                 jobs += name to async(Dispatchers.IO) { provider(block) }
             }
 
+            // Timing is only trustworthy from a copy as long as this file, so that is asked for first.
+            launch("same length") {
+                queries.firstNotNullOfOrNull { findByTitleAndLength(it.title, artist, duration, SongQuery.SAME_LENGTH_SECONDS)?.takeIf(::hasSyncedTiming) }
+            }
             if (exactVideo != null) {
                 launch("video catalog") { findSimpMusicLyrics(track, title, artist, duration) }
                 launch("YouTube Music") { YouTubeInnertubeLyrics.lyrics(exactVideo) }
@@ -181,8 +185,12 @@ internal object LyricsRepository {
         // With an artist to compare, someone else's song of the same name is not accepted.
         val wanted = if (knownArtist(artist)) tokens(artist) else emptySet()
         val byArtist = close.filter { wanted.isEmpty() || wanted.intersect(tokens(it.artist)).isNotEmpty() }
-        return byArtist.sortedWith(compareByDescending<Record> { it.syncedLyrics != null }.thenBy { kotlin.math.abs(it.durationSeconds - duration) })
-            .firstOrNull()?.lyrics
+        val timed = byArtist.filter { it.syncedLyrics != null }
+        if (timed.isEmpty()) return byArtist.minByOrNull { kotlin.math.abs(it.durationSeconds - duration) }?.lyrics
+        // Uploads of one song disagree; among the closest in length, take the typical timing.
+        val nearest = timed.minOf { kotlin.math.abs(it.durationSeconds - duration) }
+        val sameLength = timed.filter { kotlin.math.abs(it.durationSeconds - duration) <= nearest + 1.0 }
+        return sameLength[SongQuery.typical(sameLength.map { parseLyrics(it.syncedLyrics!!).first().timeMs })].syncedLyrics
     }
 
     private suspend fun findYouTubeMusicSources(title: String, artist: String, duration: Long?): List<YouTubeResult> {

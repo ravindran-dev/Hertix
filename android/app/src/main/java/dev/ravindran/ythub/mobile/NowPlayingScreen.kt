@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.res.stringResource
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -310,6 +311,8 @@ private val Accent = MobileUi.accent
         if (tamilLyrics && tanglish) lines.map { it.copy(text = Tanglish.convert(it.text)) } else lines
     }
     val list = rememberLazyListState()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val syncLabel = stringResource(R.string.stats_lyric_sync_label)
     var auto by remember { mutableStateOf(true) }
     var lyricCard by remember(track.id) { mutableStateOf(false) }
     var lookupAttempt by remember(track.id) { mutableIntStateOf(0) }
@@ -327,7 +330,7 @@ private val Accent = MobileUi.accent
         runCatching { MusicRepository.attachLyrics(track.id, uri) }.onFailure { MusicRepository.message.value = it.message }
     } }
     LaunchedEffect(track.id, lyrics, lookupAttempt) {
-        if (lyrics.isNotBlank() && hasSyncedTiming) {
+        if (lyrics.isNotBlank() && hasSyncedTiming && lookupAttempt == 0) {
             lookupState = "available"
             return@LaunchedEffect
         }
@@ -339,6 +342,8 @@ private val Accent = MobileUi.accent
             if (track.id != requestedTrackId) return@LaunchedEffect
             if (found.isNullOrBlank()) lookupState = if (lyrics.isBlank()) "missing" else "available"
             else {
+                // A new version has its own timing; an old correction no longer applies.
+                if (found != lyrics) MusicRepository.lyricOffset(requestedTrackId, 0)
                 MusicRepository.saveLyrics(requestedTrackId, found)
                 lookupState = "available"
             }
@@ -379,6 +384,10 @@ private val Accent = MobileUi.accent
             }
             TextButton(onClick = { MusicRepository.lyricOffset(track.id, offset + 500) }) { Text(stringResource(R.string.ui_earlier)) }
         }
+        if (hasSyncedTiming) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.stats_lyric_sync_hint), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = { lookupAttempt++ }, enabled = lookupState != "loading") { Text(stringResource(R.string.stats_lyric_other), style = MaterialTheme.typography.labelMedium) }
+        }
         if (lyrics.isBlank() && lookupState == "loading") {
             GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tintAlpha = .18f) {
                 Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -408,7 +417,9 @@ private val Accent = MobileUi.accent
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp), state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 itemsIndexed(displayedLines) { i, line ->
                     Text(line.text, color = if (i == active) Accent else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.fillMaxWidth().then(if (hasSyncedTiming) Modifier.clickable { MusicPlayback.seek((line.timeMs - offset).coerceAtLeast(0)) } else Modifier).padding(vertical = 6.dp))
+                        modifier = Modifier.fillMaxWidth().then(if (hasSyncedTiming) Modifier.combinedClickable(onLongClickLabel = syncLabel,
+                            onLongClick = { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); auto = true; MusicRepository.lyricOffset(track.id, line.timeMs - position) },
+                            onClick = { MusicPlayback.seek((line.timeMs - offset).coerceAtLeast(0)) }) else Modifier).padding(vertical = 6.dp))
                 }
             }
         }

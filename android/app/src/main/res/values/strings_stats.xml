@@ -36,4 +36,7 @@
     <string name="stats_celebrate_body">%1$s across %2$d songs. See what you loved most.</string>
     <string name="stats_year_card">Your %1$d recap</string>
     <string name="stats_updates_until">Updates until 31 December</string>
+    <string name="stats_lyric_sync_hint">Out of time? Hold the line being sung.</string>
+    <string name="stats_lyric_other">Other version</string>
+    <string name="stats_lyric_sync_label">Sync to this line</string>
 </resources>

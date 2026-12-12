@@ -22,6 +22,11 @@ internal object SongQuery {
     /** Real timing moves forward: most lines have a time of their own. */
     fun progresses(times: List<Long>) = times.isNotEmpty() && times.distinct().size * 2 > times.size
 
+    const val SAME_LENGTH_SECONDS = 3.0
+
+    /** Index of the median start time, so one badly timed upload is not picked. */
+    fun typical(firstLineMs: List<Long>): Int = firstLineMs.indices.sortedBy { firstLineMs[it] }.let { it[it.size / 2] }
+
     fun candidates(raw: String): List<Candidate> {
         var text = raw.replace('_', ' ').replace(bitrate, " ").replace(channel, "").replace(leading, "")
         text = text.split('|').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
