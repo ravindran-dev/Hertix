@@ -52,13 +52,17 @@ internal object LyricsRepository {
         val originalTitle = track.title.trim()
         val originalArtist = track.artist.trim()
         require(originalTitle.isNotEmpty()) { "Track title is needed to search for lyrics." }
+        // A file that says it is instrumental must not be given the vocal version's words.
+        if (SongQuery.isInstrumental(originalTitle)) return@withContext null
 
         val key = listOf(track.sourceVideoUrl.orEmpty(), originalTitle, originalArtist, track.album, track.durationMs.toString())
             .joinToString("\u001f").lowercase(Locale.ROOT)
         if (forceLookup) entries.remove(key)
         else entries[key]?.takeIf { it.expiresAt > System.currentTimeMillis() }?.let { return@withContext it.lyrics }
 
-        val title = stripDecorations(originalTitle)
+        // Upload-style file names are reduced to the song's name before any provider sees them.
+        val queries = SongQuery.candidates(originalTitle)
+        val title = stripDecorations(queries.first().title).ifBlank { originalTitle }
         // YouTube downloads may expose the uploader or label as the artist.
         // Avoid rejecting a catalog match against a publisher/channel name.
         val artist = cleanArtist(originalArtist).takeUnless(::looksLikePublisher).orEmpty()
@@ -115,7 +119,11 @@ internal object LyricsRepository {
                 findKuGouLyrics(title, artist, duration, track.album)
                     ?: latinTitle?.let { findKuGouLyrics(it, latinArtist ?: artist, duration, track.album) }
             }
-            launch("LRCLIB") { findLrcLibLyrics(originalTitle, title, artist, duration, track.album) }
+            launch("LRCLIB") {
+                findLrcLibLyrics(originalTitle, title, artist, duration, track.album)
+                    // Other readings of the file name must also agree on the song's length.
+                    ?: queries.drop(1).firstNotNullOfOrNull { findByTitleAndLength(it.title, artist, duration, if (it.exact) 45.0 else 6.0) }
+            }
             if (exactVideo != null) launch("YouTube captions") { YouTubeInnertubeLyrics.transcript(exactVideo) }
 
             var plainFallback: String? = null
@@ -142,23 +150,39 @@ internal object LyricsRepository {
         artist.takeIf(::knownArtist)?.let { exactParams["artist_name"] = it }
         album.takeIf { it.isNotBlank() && !it.equals("Unknown album", true) }?.let { exactParams["album_name"] = it }
         duration?.let { exactParams["duration"] = it.toString() }
+        var plain: String? = null
         if (knownArtist(artist)) {
             val exact = getRecord("$baseUrl/get", exactParams)
-            if (exact is LookupResult.Found) exact.record.lyrics?.let { return it }
+            if (exact is LookupResult.Found) {
+                exact.record.syncedLyrics?.let { return it }
+                plain = exact.record.plainLyrics // keep looking for a timed copy
+            }
         }
         val searchParams = linkedMapOf("track_name" to title)
         artist.takeIf(::knownArtist)?.let { searchParams["artist_name"] = it }
         val best = selectBest(searchRecords(searchParams), title, artist, duration)
-        best?.lyrics?.let { return it }
-        if (knownArtist(artist) && duration != null) {
-            val titleOnly = searchRecords(linkedMapOf("track_name" to title))
-            selectBest(titleOnly, title, "", duration)?.lyrics?.let { return it }
-        }
+        best?.syncedLyrics?.let { return it }
+        plain = plain ?: best?.plainLyrics
+        // Catalogs often credit only one of several artists, or none of the names in the file.
+        findByTitleAndLength(title, artist, duration, 45.0)?.let { if (hasSyncedTiming(it)) return it else plain = plain ?: it }
         if (title != originalTitle && knownArtist(artist)) {
             val alternate = getRecord("$baseUrl/get", linkedMapOf("track_name" to title, "artist_name" to artist))
-            if (alternate is LookupResult.Found && selectBest(listOf(alternate.record), title, artist, duration) != null) return alternate.record.lyrics
+            if (alternate is LookupResult.Found && selectBest(listOf(alternate.record), title, artist, duration) != null) return alternate.record.lyrics ?: plain
         }
-        return null
+        return plain
+    }
+
+    /** A free-text search, accepted only for the same title and a close running time. */
+    private fun findByTitleAndLength(title: String, artist: String, duration: Long?, tolerance: Double): String? {
+        if (duration == null || tokens(title).isEmpty()) return null
+        val records = searchRecords(linkedMapOf("q" to title))
+            .filter { it.durationSeconds > 0 && kotlin.math.abs(it.durationSeconds - duration) <= tolerance }
+        val close = records.filter { tokenScore(tokens(title), tokens(it.title)) >= .8 && !it.instrumental && !it.lyrics.isNullOrBlank() }
+        // With an artist to compare, someone else's song of the same name is not accepted.
+        val wanted = if (knownArtist(artist)) tokens(artist) else emptySet()
+        val byArtist = close.filter { wanted.isEmpty() || wanted.intersect(tokens(it.artist)).isNotEmpty() }
+        return byArtist.sortedWith(compareByDescending<Record> { it.syncedLyrics != null }.thenBy { kotlin.math.abs(it.durationSeconds - duration) })
+            .firstOrNull()?.lyrics
     }
 
     private suspend fun findYouTubeMusicSources(title: String, artist: String, duration: Long?): List<YouTubeResult> {
@@ -271,7 +295,8 @@ internal object LyricsRepository {
         artist = json.optString("artistName").takeIf { it.isNotBlank() && it != "null" }.orEmpty(),
         durationSeconds = json.optDouble("duration", 0.0).takeIf { it.isFinite() } ?: 0.0,
         instrumental = json.optBoolean("instrumental", false),
-        syncedLyrics = json.optString("syncedLyrics").cleanLyrics(),
+        // Some uploads stamp every line at zero; those would never scroll, so they are not "synced".
+        syncedLyrics = json.optString("syncedLyrics").cleanLyrics()?.takeIf(::hasSyncedTiming),
         plainLyrics = json.optString("plainLyrics").cleanLyrics()
     )
 
@@ -298,7 +323,10 @@ internal object LyricsRepository {
             // With artist metadata, demand a substantial title and artist match. If the
             // local file has no artist tag, require an almost exact title plus close duration.
             val titleAccepted = titleScore >= if (artistTokens.isEmpty()) .92 else .70
-            val artistAccepted = artistTokens.isEmpty() || artistScore >= .45
+            // One shared credit is enough when either side lists only a few of the names.
+            val shared = artistTokens.intersect(candidateArtist).size
+            val artistAccepted = artistTokens.isEmpty() || artistScore >= .45 ||
+                (candidateArtist.isNotEmpty() && shared.toDouble() / minOf(artistTokens.size, candidateArtist.size) >= .5)
             val durationAccepted = requestedDuration == null || durationDelta <= 45.0 || durationDelta.isInfinite()
             if (!titleAccepted || !artistAccepted || !durationAccepted) return@mapNotNull null
             val durationBonus = if (durationDelta.isFinite()) (1.0 - durationDelta.coerceAtMost(30.0) / 30.0) * .12 else 0.0
@@ -307,9 +335,10 @@ internal object LyricsRepository {
 
         val top = candidates.firstOrNull() ?: return null
         if (artistTokens.isEmpty() && (top.titleScore < .98 || (requestedDuration != null && top.durationDelta > 45.0))) return null
-        val runnerUp = candidates.getOrNull(1)
-        if (runnerUp != null && top.record.id != runnerUp.record.id && top.score - runnerUp.score < .06) return null
-        return top.record
+        // Several uploads of one song are not a conflict: take the timed one. Different songs are.
+        val rivals = candidates.filter { top.score - it.score < .06 }
+        if (rivals.map { tokens(it.record.title) }.distinct().size > 1) return null
+        return (rivals.firstOrNull { it.record.syncedLyrics != null } ?: top).record
     }
 
     private fun tokenScore(requested: Set<String>, candidate: Set<String>): Double {
@@ -320,7 +349,7 @@ internal object LyricsRepository {
         return if (precision + recall == 0.0) 0.0 else 2.0 * precision * recall / (precision + recall)
     }
 
-    private fun hasSyncedTiming(lyrics: String) = parseLyrics(lyrics).isNotEmpty()
+    private fun hasSyncedTiming(lyrics: String) = SongQuery.progresses(parseLyrics(lyrics).map { it.timeMs })
 
     private fun tokens(value: String): Set<String> = normalize(transliterateForSearch(value))
         .split(Regex("\\s+"))

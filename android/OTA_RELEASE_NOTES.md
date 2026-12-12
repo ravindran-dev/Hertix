@@ -1,3 +1,9 @@
+Hertix 1.0.28
+
+- Much better Tamil lyrics: song names are now read correctly from upload-style titles such as "Song Lyrical (Tamil) | Cast" or "Full_Video_Song_128k", so time-synced lyrics are found for far more songs.
+- Matches are no longer rejected because a catalogue holds several copies of a song or a track credits many artists.
+- Instrumentals no longer pick up the vocal version's words, and lyrics with broken timing are skipped in favour of timed ones.
+
 Hertix 1.0.27
 
 New

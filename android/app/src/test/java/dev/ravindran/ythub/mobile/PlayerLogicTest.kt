@@ -158,3 +158,33 @@ class SharingTest {
         assertEquals(listOf(100, 100, 200, 200), EqBands.resample(listOf(100, 200), 4))
     }
 }
+class SongQueryTest {
+    private fun first(title: String) = SongQuery.candidates(title).first().title
+
+    @Test fun uploadStyleTamilTitlesReduceToTheSongName() {
+        assertEquals("Veezha Veera", first("Veezha Veera Lyrical (Tamil) | OM | Dhanush | Mammootty"))
+        assertEquals("Pavazha Malli", first("@SaiAbhyankkar - Pavazha Malli (Music Video) _ Kayadu _ Shruti Haasan"))
+        assertEquals("Enakenna Yaarum Illaye", first("Aakko_-_Enakenna_Yaarum_Illaye_Lyric_Anirudh_Ravichander_128k"))
+        assertEquals("Nee Singam Dhan", first("Pathu Thala - Nee Singam Dhan Video | Silambarasan TR | A. R Rahman"))
+        assertEquals("KANIMAA", first("Full_Video_KANIMAA_-_RETRO_Suriya_Karthik_Subbaraj_Pooja_Hegde_Santhosh_Narayanan_128k"))
+        assertEquals("Raavana Mavandaa", first("Jana_Nayagan_-_Raavana_Mavandaa_Lyrical_Thalapathy_Vijay_Pooja_Hegde_128k"))
+        assertEquals("Salambala", first("Salambala (From \"Madharaasi\") (Tamil)"))
+        assertTrue(SongQuery.candidates("Full_Video_OG_SAMBAVAM_Good_Bad_Ugly_Ajith_Trisha_128k").any { it.title == "OG SAMBAVAM" && !it.exact })
+    }
+
+    @Test fun instrumentalsAreRecognised() {
+        assertTrue(SongQuery.isInstrumental("Alappara Theme (Instrumental)"))
+        assertTrue(SongQuery.isInstrumental("Kaththi_BGM"))
+        assertFalse(SongQuery.isInstrumental("Hangova (From \"DC\")"))
+    }
+
+    @Test fun lyricsStampedAllAtZeroAreNotSynced() {
+        assertFalse(SongQuery.progresses(listOf(0, 0, 0, 0)))
+        assertTrue(SongQuery.progresses(listOf(1_000, 2_000, 2_000, 4_000)))
+    }
+
+    @Test fun ordinaryTitlesAreNotChanged() {
+        assertEquals(listOf("Blinding Lights"), SongQuery.candidates("Blinding Lights").map { it.title })
+        assertEquals("Video Games", first("Video Games"))
+    }
+}
