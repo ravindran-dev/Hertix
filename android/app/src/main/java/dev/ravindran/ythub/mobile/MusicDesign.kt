@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -129,7 +130,7 @@ private fun ArtworkMoreButton(title: String, onClick: () -> Unit, modifier: Modi
                 Text(playlist.name,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold)
                 Text("${playlist.tracks.size} songs · ${durationLabel(ordered.sumOf {it.durationMs}/1000)}",maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(Icons.Default.ChevronRight,"Open playlist",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Default.ChevronRight,stringResource(R.string.ui_open_playlist),Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
         }
         HorizontalDivider(Modifier.padding(start=76.dp),thickness=.5.dp,color=MaterialTheme.colorScheme.onSurface.copy(alpha=.07f))
     }

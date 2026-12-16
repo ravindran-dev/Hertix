@@ -36,7 +36,14 @@ internal fun MusicState.withDownloadPlaylist(job: DownloadItem, orderedIds: List
     }
     val previousSource = existing?.sourceTracks.orEmpty().toSet()
     val manuallyRemoved = previousSource - existing?.tracks.orEmpty().toSet()
+    val current = existing?.tracks.orEmpty()
+    val reordered = current.filter { it in previousSource } != existing?.sourceTracks.orEmpty().filter { it in current }
+    val tracks = if (reordered) {
+        // The user arranged this playlist: keep that order and add new arrivals at the end.
+        val kept = current.filter { it in orderedIds || it !in previousSource }
+        kept + orderedIds.filterNot { it in kept || it in manuallyRemoved }
+    } else orderedIds.filterNot { it in manuallyRemoved } + current.filterNot { it in previousSource }
     val playlist = LocalPlaylist(id, existing?.name ?: job.libraryPlaylistName?.trim()?.takeIf { it.isNotEmpty() } ?: job.media.title,
-        orderedIds.filterNot { it in manuallyRemoved } + existing?.tracks.orEmpty().filterNot { it in previousSource }, job.id, orderedIds)
+        tracks, job.id, orderedIds)
     return copy(playlists = if (existing == null) playlists + playlist else playlists.map { if (it.id == id) playlist else it })
 }

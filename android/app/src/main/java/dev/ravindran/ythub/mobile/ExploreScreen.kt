@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -53,16 +54,16 @@ internal fun ExploreScreen(
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Discover, download and organize music", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.ui_discover_download_and_organize_music), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         GlassControlSurface(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp), tintAlpha = .2f) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     Surface(Modifier.size(36.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = .14f)) { androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) { Icon(Icons.Rounded.Download, null, tint = MaterialTheme.colorScheme.primary) } }
-                    Column { Text("Download media", style = MaterialTheme.typography.titleMedium); Text("Paste a supported video or playlist link", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Column { Text(stringResource(R.string.ui_download_media), style = MaterialTheme.typography.titleMedium); Text(stringResource(R.string.ui_paste_a_supported_video_or_playlist_link), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 OutlinedTextField(
-                    value = url, onValueChange = onUrl, placeholder = { Text("YouTube link", maxLines = 1) }, singleLine = true,
+                    value = url, onValueChange = onUrl, placeholder = { Text(stringResource(R.string.ui_youtube_link), maxLines = 1) }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = .64f),
@@ -89,7 +90,7 @@ internal fun ExploreScreen(
                         Text(qualityLabel(audio, quality), Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium)
                     }
                     TextButton(onClick = { playlistOptions = !playlistOptions }) {
-                        Text("Playlist options", style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.ui_playlist_options), style = MaterialTheme.typography.labelMedium)
                         Icon(if (playlistOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(18.dp))
                     }
                 }
@@ -110,10 +111,10 @@ internal fun ExploreScreen(
             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(Modifier.size(42.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = .14f)) { androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) { Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.primary) } }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Find new music", style = MaterialTheme.typography.titleMedium)
-                    Text("Search YouTube songs, videos and playlists", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                    Text(stringResource(R.string.ui_find_new_music), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.ui_search_youtube_songs_videos_and_playlists), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                 }
-                IconButton(onClick = onYouTubeSearch) { Icon(Icons.Rounded.ArrowForward, "Search YouTube", tint = MaterialTheme.colorScheme.primary) }
+                IconButton(onClick = onYouTubeSearch) { Icon(Icons.Rounded.ArrowForward, stringResource(R.string.ui_search_youtube), tint = MaterialTheme.colorScheme.primary) }
             }
         }
         if (tracks.isNotEmpty()) {
@@ -123,7 +124,7 @@ internal fun ExploreScreen(
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MusicSectionTitle("Your playlists", action = "See all", onAction = { onLibraryCategory("Playlists") })
-            if (state.playlists.isEmpty()) Text("Create a playlist from your library.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.playlists.isEmpty()) Text(stringResource(R.string.ui_create_a_playlist_from_your_library), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else state.playlists.take(5).forEach { playlist -> PlaylistArtworkRow(playlist, tracks) { onPlaylist(playlist.id) } }
         }
         Spacer(Modifier.height(LocalMusicBottomPadding.current + 18.dp))

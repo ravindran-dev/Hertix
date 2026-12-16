@@ -63,3 +63,8 @@ object CloudBackupPolicy {
     fun stop(ctx:Context) {val js=ctx.getSystemService(JobScheduler::class.java);js.cancel(MANUAL_JOB);js.cancel(AUTOMATIC_JOB);progress.value=progress.value.copy(busy=false,message="Backup paused; saved files remain")}
     fun result(ctx:Context,text:String) {prefs(ctx).edit().putString("result",text).apply()}
 }
+
+/** Errors that condemn one queued change, as opposed to sign-in, server or network trouble. */
+internal object CloudRetryPolicy {
+    fun rejectsOneChange(status: Int) = status in setOf(400, 409, 413, 422)
+}

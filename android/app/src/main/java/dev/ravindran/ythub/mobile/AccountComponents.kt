@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,7 +37,7 @@ internal fun AccountProfileCard(account: AccountState, onEdit: () -> Unit) {
                 }
             }
             IconButton(onClick = onEdit) {
-                Icon(Icons.Outlined.Edit, "Edit profile", tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Outlined.Edit, stringResource(R.string.ui_edit_profile), tint = MaterialTheme.colorScheme.primary)
             }
         }
     }

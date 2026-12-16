@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -74,18 +75,18 @@ fun DeviceLibrarySection() {
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(enabled = downloadable.isNotEmpty() && !transfer.busy, onClick = { schedule(downloadable.map { it.get("id").asString }.toSet()) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp)) { Text("Download missing", maxLines = 1) }
+                        Button(enabled = downloadable.isNotEmpty() && !transfer.busy, onClick = { schedule(downloadable.map { it.get("id").asString }.toSet()) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp)) { Text(stringResource(R.string.ui_download_missing), maxLines = 1) }
                         if (downloadable.isNotEmpty()) OutlinedButton(onClick = { selected = if (selected.size == downloadable.size) emptySet() else downloadable.map { it.get("id").asString }.toSet() }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp)) { Text(if (selected.size == downloadable.size) "Clear selection" else "Select all", maxLines = 1) }
                     }
                     if (selected.isNotEmpty()) OutlinedButton(onClick = { schedule(selected); selected = emptySet() }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Download selected · ${selected.size}") }
                     if (cloudTasks.any { it.working || it.state == "Queued" }) Text("${cloudTasks.count { it.state == "Completed" }} complete · ${cloudTasks.count { it.working || it.state == "Queued" }} in progress", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (cloudTasks.any { it.state == "Failed" }) TextButton(onClick = { cloudTasks.filter { it.state == "Failed" }.forEach { DownloadStore.resume(it.id) } }) { Text("Retry failed downloads") }
+                    if (cloudTasks.any { it.state == "Failed" }) TextButton(onClick = { cloudTasks.filter { it.state == "Failed" }.forEach { DownloadStore.resume(it.id) } }) { Text(stringResource(R.string.ui_retry_failed_downloads)) }
                     if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             }
         }
         if (rows.isEmpty()) item {
-            MusicEmpty("Your online library is empty", "Songs synced to your account will appear here.")
+            MusicEmpty(stringResource(R.string.ui_your_online_library_is_empty), stringResource(R.string.ui_songs_synced_to_your_account_will_appear_here))
         }
         items(rows, key = { it.get("id").asString }) { row ->
             val id = row.get("id").asString
@@ -98,7 +99,7 @@ fun DeviceLibrarySection() {
                     if (task != null && task.state != "Completed") {
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             Text("${task.state} · ${task.progress.toInt()}%", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-                            if (task.working || task.state == "Queued") TextButton(onClick = { DownloadStore.cancel(task.id) }) { Text("Cancel") }
+                            if (task.working || task.state == "Queued") TextButton(onClick = { DownloadStore.cancel(task.id) }) { Text(stringResource(R.string.ui_cancel)) }
                         }
                         LinearProgressIndicator({ task.progress / 100f }, Modifier.fillMaxWidth())
                     }
@@ -122,7 +123,7 @@ fun DeviceLibrarySection() {
                             MusicPillButton("Download", Icons.Rounded.Download, { CloudMedia.download(context.applicationContext, cloud) }, modifier = Modifier.weight(1f), enabled = !transfer.busy)
                             MusicPillButton("Download & Play", Icons.Rounded.PlayArrow, { CloudMedia.download(context.applicationContext, cloud, true) }, modifier = Modifier.weight(1f), enabled = !transfer.busy, primary = false)
                         }
-                        else -> Text("Metadata only · audio file isn’t stored in cloud", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else -> Text(stringResource(R.string.ui_metadata_only_audio_file_isn_t_stored_in_cloud), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

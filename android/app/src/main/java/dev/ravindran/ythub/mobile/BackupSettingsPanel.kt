@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -37,32 +38,32 @@ internal fun BackupSettingsPanel(onOnline:()->Unit) {
         if(!allowed)message="Notifications are off. Backup progress is still shown here."
     }
     fun edit() {data=consent.data;music=consent.music;automatic=consent.automatic;mobile=consent.mobile;editing=true}
-    Text("Online backup",style=MaterialTheme.typography.titleLarge)
-    Text("Offline stays on this phone. Online stores the data and music you allow in your account.",style=MaterialTheme.typography.bodySmall)
-    if(!consent.data && !consent.music)Text("Nothing is uploaded until you allow it.")
+    Text(stringResource(R.string.ui_online_backup),style=MaterialTheme.typography.titleLarge)
+    Text(stringResource(R.string.ui_offline_stays_on_this_phone_online_stores_the_da),style=MaterialTheme.typography.bodySmall)
+    if(!consent.data && !consent.music)Text(stringResource(R.string.ui_nothing_is_uploaded_until_you_allow_it))
     else Text("${if(consent.automatic) "Automatic" else "Manual"} · ${if(consent.mobile) "Wi-Fi or mobile data" else "Wi-Fi only"} · ${listOfNotNull(if(consent.data) "library data" else null,if(consent.music) "music files" else null).joinToString(" + ")}")
-    AccountActionButton("Choose backup contents", Icons.Outlined.Tune, ::edit, subtitle="Select music, library data and network rules", enabled=!progress.busy)
+    AccountActionButton("Choose backup contents", Icons.Outlined.Tune, ::edit, subtitle=stringResource(R.string.ui_select_music_library_data_and_network_rules), enabled=!progress.busy)
     if(progress.busy) AccountActionButton("Pause cloud backup", Icons.Outlined.Pause, {CloudBackupPolicy.stop(context)}, subtitle="${progress.percent}% complete", enabled=true)
-    else AccountActionButton("Back up now", Icons.Outlined.Cloud, {try {CloudBackupPolicy.schedule(context)} catch(e:Exception){message=e.message.orEmpty()}}, subtitle="Upload only the items you allowed", enabled=consent.data||consent.music)
+    else AccountActionButton("Back up now", Icons.Outlined.Cloud, {try {CloudBackupPolicy.schedule(context)} catch(e:Exception){message=e.message.orEmpty()}}, subtitle=stringResource(R.string.ui_upload_only_the_items_you_allowed), enabled=consent.data||consent.music)
     if(progress.message.isNotBlank()) Text(progress.message,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     if(progress.busy) LinearProgressIndicator(progress={progress.percent/100f},modifier=Modifier.fillMaxWidth())
-    AccountActionButton("Open Online library", Icons.Outlined.Cloud, onOnline, subtitle="Browse files saved to your account")
+    AccountActionButton("Open Online library", Icons.Outlined.Cloud, onOnline, subtitle=stringResource(R.string.ui_browse_files_saved_to_your_account))
     if(message.isNotBlank())Text(message)
-    if(editing)GlassConfirmDialog(onDismissRequest={editing=false},title={Text("Allow cloud backup?")},text={Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Row {Checkbox(data,{data=it},Modifier.testTag("backup-consent-data"));Column {Text("Library data");Text("Playlists, favorites and song details",style=MaterialTheme.typography.bodySmall)}}
-        Row {Checkbox(music,{music=it},Modifier.testTag("backup-consent-music"));Column {Text("Music files");Text("Upload local audio; uses storage and data. Cloud size and format limits apply.",style=MaterialTheme.typography.bodySmall)}}
-        Row {Checkbox(automatic,{automatic=it},Modifier.testTag("backup-consent-auto"));Text("Automatically back up changes")}
-        Text("Allowed network",style=MaterialTheme.typography.titleSmall)
-        Row {RadioButton(!mobile,{mobile=false},Modifier.testTag("backup-network-wifi"));Text("Wi-Fi only")}
-        Row {RadioButton(mobile,{mobile=true},Modifier.testTag("backup-network-mobile"));Text("Wi-Fi or mobile data")}
-        Text("Original files remain on your phone. Android schedules automatic backups when the allowed network is available.",style=MaterialTheme.typography.bodySmall)
+    if(editing)GlassConfirmDialog(onDismissRequest={editing=false},title={Text(stringResource(R.string.ui_allow_cloud_backup))},text={Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row {Checkbox(data,{data=it},Modifier.testTag("backup-consent-data"));Column {Text(stringResource(R.string.ui_library_data));Text(stringResource(R.string.ui_playlists_favorites_and_song_details),style=MaterialTheme.typography.bodySmall)}}
+        Row {Checkbox(music,{music=it},Modifier.testTag("backup-consent-music"));Column {Text(stringResource(R.string.ui_music_files));Text(stringResource(R.string.ui_upload_local_audio_uses_storage_and_data_cloud_s),style=MaterialTheme.typography.bodySmall)}}
+        Row {Checkbox(automatic,{automatic=it},Modifier.testTag("backup-consent-auto"));Text(stringResource(R.string.ui_automatically_back_up_changes))}
+        Text(stringResource(R.string.ui_allowed_network),style=MaterialTheme.typography.titleSmall)
+        Row {RadioButton(!mobile,{mobile=false},Modifier.testTag("backup-network-wifi"));Text(stringResource(R.string.ui_wi_fi_only))}
+        Row {RadioButton(mobile,{mobile=true},Modifier.testTag("backup-network-mobile"));Text(stringResource(R.string.ui_wi_fi_or_mobile_data))}
+        Text(stringResource(R.string.ui_original_files_remain_on_your_phone_android_sche),style=MaterialTheme.typography.bodySmall)
     }},confirmButton={TextButton(onClick={
         try {
             val next=BackupConsent(data,music,automatic,mobile)
             CloudBackupPolicy.approve(context,next);consent=next;editing=false
             if((data||music)&&Build.VERSION.SDK_INT>=33&&ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         } catch(e:Exception) {message=e.message.orEmpty()}
-    }) {Text(if(data||music) "Allow backup" else "Turn backup off")}},dismissButton={TextButton(onClick={editing=false}) {Text("Cancel")}})
+    }) {Text(if(data||music) "Allow backup" else "Turn backup off")}},dismissButton={TextButton(onClick={editing=false}) {Text(stringResource(R.string.ui_cancel))}})
 }
 
 @Composable
@@ -72,7 +73,7 @@ internal fun BackupConflictReview() {
     var expanded by remember {mutableStateOf(false)}
     if(conflicts.isEmpty())return
     Text("${conflicts.size} library changes need review",style=MaterialTheme.typography.titleMedium)
-    Text("Your offline library is safe. Different versions remain saved until you choose.",style=MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.ui_your_offline_library_is_safe_different_versions),style=MaterialTheme.typography.bodySmall)
     TextButton(onClick={expanded=!expanded}) {Text(if(expanded) "Hide review" else "Review changes")}
     if(expanded)conflicts.take(10).forEach {op ->
         HorizontalDivider()
@@ -81,7 +82,7 @@ internal fun BackupConflictReview() {
         op.patch.entrySet().filter {it.key !in listOf("library_item_id","playlist_id")}.forEach {(key,value) ->
             Text("${key.replace('_',' ')}: phone $value · cloud ${op.remote?.get(key) ?: "missing"}",style=MaterialTheme.typography.bodySmall)
         }
-        Row {TextButton(onClick={CloudSync.resolve(op.operation_id,true)}) {Text("Keep phone version")};TextButton(onClick={CloudSync.resolve(op.operation_id,false)}) {Text("Use cloud version")}}
+        Row {TextButton(onClick={CloudSync.resolve(op.operation_id,true)}) {Text(stringResource(R.string.ui_keep_phone_version))};TextButton(onClick={CloudSync.resolve(op.operation_id,false)}) {Text(stringResource(R.string.ui_use_cloud_version))}}
     }
-    if(expanded&&conflicts.size>10)Text("Resolve these to see the remaining changes.",style=MaterialTheme.typography.bodySmall)
+    if(expanded&&conflicts.size>10)Text(stringResource(R.string.ui_resolve_these_to_see_the_remaining_changes),style=MaterialTheme.typography.bodySmall)
 }

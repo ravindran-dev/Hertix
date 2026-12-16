@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="player" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_player">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="dev.ravindran.ythub.mobile" android:targetClass="dev.ravindran.ythub.mobile.MainActivity">
+            <extra android:name="shortcut" android:value="player" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="library" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_library">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="dev.ravindran.ythub.mobile" android:targetClass="dev.ravindran.ythub.mobile.MainActivity">
+            <extra android:name="shortcut" android:value="library" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="playlists" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_playlists">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="dev.ravindran.ythub.mobile" android:targetClass="dev.ravindran.ythub.mobile.MainActivity">
+            <extra android:name="shortcut" android:value="playlists" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="downloads" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_downloads">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="dev.ravindran.ythub.mobile" android:targetClass="dev.ravindran.ythub.mobile.MainActivity">
+            <extra android:name="shortcut" android:value="downloads" />
+        </intent>
+    </shortcut>
+</shortcuts>

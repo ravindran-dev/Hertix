@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -60,13 +61,13 @@ internal fun LocalLibraryBackup() {
             finally { busy = false }
         }
     }
-    Text("Library backup", style = MaterialTheme.typography.titleMedium)
-    Text("Save playlists, favorites and song details. Audio and account credentials are excluded. Restore merges the library; matching playlist IDs use the backup version.", style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.ui_library_backup), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.ui_save_playlists_favorites_and_song_details_audio), style = MaterialTheme.typography.bodySmall)
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         AccountActionButton(if(busy) "Preparing backup…" else "Save library backup", Icons.Outlined.Cloud,
-            { export.launch("hertix-library.json") }, subtitle="Playlists, favorites and song details", enabled=!busy&&ready)
+            { export.launch("hertix-library.json") }, subtitle=stringResource(R.string.ui_playlists_favorites_and_song_details), enabled=!busy&&ready)
         AccountActionButton("Restore library backup", Icons.Outlined.Download,
-            { restore.launch(arrayOf("application/json")) }, subtitle="Merge a saved library copy", enabled=!busy&&ready)
+            { restore.launch(arrayOf("application/json")) }, subtitle=stringResource(R.string.ui_merge_a_saved_library_copy), enabled=!busy&&ready)
         if(message.isNotBlank()) Text(message, Modifier.padding(horizontal=4.dp), style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

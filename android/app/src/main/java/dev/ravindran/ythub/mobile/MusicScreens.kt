@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
@@ -101,10 +103,10 @@ internal fun LibrarySourceToggle(onOnline: () -> Unit) {
     GlassControlSurface(Modifier.width(130.dp).height(38.dp), shape = RoundedCornerShape(50), tintAlpha = .28f, flexible = false) {
         Row(Modifier.fillMaxSize().padding(3.dp)) {
             Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(MusicRed).semantics { selected = true }, contentAlignment = Alignment.Center) {
-                Text("Offline", style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1)
+                Text(stringResource(R.string.ui_offline), style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1)
             }
             Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).clickable(onClick = onOnline), contentAlignment = Alignment.Center) {
-                Text("Online", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(stringResource(R.string.ui_online), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
     }
@@ -170,6 +172,9 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
     var confirmDelete by remember { mutableStateOf(false) }
     var playlistMenu by remember { mutableStateOf(false) }
     var libraryMenu by remember { mutableStateOf(false) }
+    var cleanup by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf<LocalPlaylist?>(null) }
+    var importing by remember { mutableStateOf(false) }
     var devicePicker by rememberSaveable { mutableStateOf(false) }
     var devicePlaylist by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(phoneMusicRequested) {
@@ -253,23 +258,23 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
     val playlistIds = remember(playlist) { playlist?.tracks?.toSet() }
     val base by produceState(emptyList<LocalTrack>(), state.tracks, state.favorites, state.history, source, category, playlistIds, group, searchQuery) {
         if (searchQuery.isNotBlank()) kotlinx.coroutines.delay(120)
-        value = withContext(Dispatchers.Default) { state.tracks.filter { track ->
+        value = withContext(Dispatchers.Default) { (if (category in SmartPlaylists.names) SmartPlaylists.tracks(category, state) else state.tracks).filter { track ->
         (source == "All sources" || (source == "Downloaded") == (track.downloadId != null)) &&
         (category != "Favorites" || track.id in state.favorites) &&
-        (category != "Recently Played" || track.id in state.history) &&
+        (category != "Recently Played" || (state.history[track.id]?.lastPlayed ?: 0) > 0) &&
         (playlistIds == null || track.id in playlistIds) &&
         (group == null || when (category) { "Albums" -> MusicRules.albumGroupKey(track) == group || (group?.contains("\u001f") != true && track.album == group); "Artists" -> track.artist == group; "Folders" -> track.folder == group; else -> true }) &&
         (normalizedQuery.isBlank() || searchIndex[track.id].orEmpty().contains(normalizedQuery))
     } } }
     val byId = remember(base) { base.associateBy { it.id } }
-    val sortedTracks = produceState(emptyList<LocalTrack>(), base, playlist, sort, category, state.history) { value = withContext(Dispatchers.Default) { if (playlist != null) playlist.tracks.mapNotNull { id -> byId[id] } else when (if (category == "Recently Played") "Recently played" else if (category == "Recently Added") "Recently added" else sort) {
+    val sortedTracks = produceState(emptyList<LocalTrack>(), base, playlist, sort, category, state.history) { value = withContext(Dispatchers.Default) { if (playlist != null) playlist.tracks.mapNotNull { id -> byId[id] } else if (category in SmartPlaylists.names) base else when (if (category == "Recently Played") "Recently played" else if (category == "Recently Added") "Recently added" else sort) {
         "Title" -> base.sortedBy { it.title.lowercase() }; "Artist" -> base.sortedBy { it.artist.lowercase() }
         "Duration" -> base.sortedByDescending { it.durationMs }; "File size" -> base.sortedByDescending { it.bytes }
         "Recently played" -> base.sortedByDescending { state.history[it.id]?.lastPlayed ?: 0 }; else -> base.sortedByDescending { it.added }
     } } }
     // The lazy item count and occurrence keys must come from the same snapshot.
     val tracks = sortedTracks.value
-    val recentPlayed = remember(state.tracks, state.history) { state.tracks.filter { it.id in state.history }.sortedByDescending { state.history[it.id]?.lastPlayed }.take(12) }
+    val recentPlayed = remember(state.tracks, state.history) { state.tracks.filter { (state.history[it.id]?.lastPlayed ?: 0) > 0 }.sortedByDescending { state.history[it.id]?.lastPlayed }.take(12) }
     val recentAdded = remember(state.tracks) { state.tracks.sortedByDescending { it.added }.take(12) }
     val trackKeys = remember(tracks) { motionTrackKeys(tracks.map { it.id }) }
     Box(Modifier.fillMaxSize()) {
@@ -302,7 +307,7 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
                 else -> "${tracks.size} songs · offline and yours"
             } else "${playlist.tracks.size} tracks · ${durationLabel(playlist.tracks.mapNotNull { id -> allById[id] }.sumOf { it.durationMs } / 1000)} · ${if (playlist.downloadId != null) "Downloaded" else "Local playlist"}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).testTag("library-summary"))
             if (playlist == null && !searching) Row(Modifier.fillMaxWidth().padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                listOf("Playlists", "Artists", "Albums", "Songs", "Downloaded", "Favorites", "Recently Added", "Recently Played").forEach { tab ->
+                listOf("Playlists", "Artists", "Albums", "Songs", "Downloaded", "Favorites", "Recently Added", "Recently Played").plus(SmartPlaylists.names).forEach { tab ->
                     val categoryForTab = if (tab == "Songs") "All Songs" else tab
                     val selectedTab = category == categoryForTab && (tab != "Downloaded" || source == "Downloaded")
                     FilterChip(selected = selectedTab, onClick = {
@@ -313,13 +318,15 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
                 }
             }
             if (playlist == null && !searching && category == "Overview") Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { devicePlaylist = playlist?.id; devicePicker = true }) { Icon(Icons.Default.Add, null); Text("Phone music") }
-                IconButton(onClick = { scope.launch { MusicRepository.rescan(true) } }, enabled = !scanning) { Icon(Icons.Default.Refresh, "Rescan library") }
-                IconButton(onClick = { zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed")) }) { Icon(Icons.Default.FolderZip, "Extract and import playlist ZIP") }
+                FilledTonalButton(onClick = { devicePlaylist = playlist?.id; devicePicker = true }) { Icon(Icons.Default.Add, null); Text(stringResource(R.string.ui_phone_music)) }
+                IconButton(onClick = { scope.launch { MusicRepository.rescan(true) } }, enabled = !scanning) { Icon(Icons.Default.Refresh, stringResource(R.string.ui_rescan_library)) }
+                IconButton(onClick = { zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed")) }) { Icon(Icons.Default.FolderZip, stringResource(R.string.ui_extract_and_import_playlist_zip)) }
+                IconButton(onClick = { MusicPlayback.shortcut.value = "analytics" }) { Icon(Icons.Default.BarChart, stringResource(R.string.ui_listening_stats)) }
+                IconButton(onClick = { cleanup = true }) { Icon(Icons.Default.CleaningServices, stringResource(R.string.ui_duplicates_and_cleanup)) }
             }
             if (scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (searching) TextField(query, { query = it },
-                placeholder = { Text("Artists, songs, lyrics and more", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text(stringResource(R.string.ui_artists_songs_lyrics_and_more), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp).focusRequester(searchFocus).testTag("music-search-field")
                     .semantics { contentDescription = "Music search input" },
                 singleLine = true, textStyle = MaterialTheme.typography.bodyLarge,
@@ -328,8 +335,8 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, cursorColor = MusicRed),
                 leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(22.dp), tint = MusicRed) },
                 trailingIcon = { Row {
-                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Clear, "Clear music search", Modifier.size(20.dp)) }
-                    IconButton(onClick = { query = ""; searching = false; selected = emptySet(); keyboard?.hide(); focusManager.clearFocus() }) { Icon(Icons.Rounded.Close, "Close music search", Modifier.size(20.dp)) }
+                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Clear, stringResource(R.string.ui_clear_music_search), Modifier.size(20.dp)) }
+                    IconButton(onClick = { query = ""; searching = false; selected = emptySet(); keyboard?.hide(); focusManager.clearFocus() }) { Icon(Icons.Rounded.Close, stringResource(R.string.ui_close_music_search), Modifier.size(20.dp)) }
                 } }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focusManager.clearFocus() }))
             if (searching) SearchSourceSwitch(youtubeSelected = youtubeMode, onSelectYouTube = { youtubeMode = true }, onSelectLibrary = { youtubeMode = false })
@@ -339,8 +346,8 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
         if (searching && searchQuery.isBlank() && recentSearches.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Recent searches", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = { recentSearches = emptyList(); searchPrefs.edit().remove("queries").apply() }) { Text("Clear") }
+                    Text(stringResource(R.string.ui_recent_searches), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { recentSearches = emptyList(); searchPrefs.edit().remove("queries").apply() }) { Text(stringResource(R.string.ui_clear)) }
                 }
                 recentSearches.forEach { recent ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(RoundedCornerShape(14.dp)).glassTouch({ query = recent }).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -356,7 +363,7 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
                 item {
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("YouTube results", style = MaterialTheme.typography.titleMedium)
+                            Text(stringResource(R.string.ui_youtube_results), style = MaterialTheme.typography.titleMedium)
                             Text(if (youtubeLoading) "Searching securely…" else "${youtubeResults.size} ${if (youtubeResults.size == 1) "result" else "results"} · Open online or save audio",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -375,8 +382,8 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
                     GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), tintAlpha = .18f) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Rounded.MusicNote, null, tint = MobileUi.accent, modifier = Modifier.size(25.dp))
-                            Text("No YouTube results", style = MaterialTheme.typography.titleSmall)
-                            Text("Try a different title, artist, or keyword.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.ui_no_youtube_results), style = MaterialTheme.typography.titleSmall)
+                            Text(stringResource(R.string.ui_try_a_different_title_artist_or_keyword), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -395,13 +402,13 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
                                     Text(result.channel.ifBlank { "YouTube channel" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                         Icon(Icons.Rounded.Public, null, Modifier.size(13.dp), tint = MobileUi.accent)
-                                        Text("Online source · metadata only", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(stringResource(R.string.ui_online_source_metadata_only), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                                 OutlinedButton(onClick = { openYouTubeLink(context, result.url) }, modifier = Modifier.weight(1f).heightIn(min = 44.dp), shape = RoundedCornerShape(15.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)) {
-                                    Icon(Icons.Rounded.OpenInNew, null, Modifier.size(17.dp)); Spacer(Modifier.width(6.dp)); Text("Open", maxLines = 1, softWrap = false)
+                                    Icon(Icons.Rounded.OpenInNew, null, Modifier.size(17.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.ui_open), maxLines = 1, softWrap = false)
                                 }
                                 if (result.type == "video" || result.type == "playlist") Button(onClick = { enqueueYouTubeAudio(result) }, modifier = Modifier.weight(1.15f).heightIn(min = 44.dp), enabled = downloadingYouTube == null, shape = RoundedCornerShape(15.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)) {
                                         Icon(if (downloadingYouTube == result.id) Icons.Rounded.Downloading else Icons.Rounded.Download, null, Modifier.size(17.dp)); Spacer(Modifier.width(6.dp)); Text(if (downloadingYouTube == result.id) "Preparing" else if (result.type == "playlist") "Download playlist" else "Save audio", maxLines = 1, softWrap = false)
@@ -482,10 +489,10 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
                 }
                 if (selected.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
                     TextButton(onClick = { MusicPlayback.enqueue(selected.toList()); selected = emptySet() }) { Text("Queue ${selected.size}") }
-                    TextButton(onClick = { MusicPlayback.enqueue(selected.toList(), true); selected = emptySet() }) { Text("Play next") }
-                    TextButton(onClick = { selected.forEach(MusicRepository::favorite); selected = emptySet() }) { Text("Toggle favorites") }
-                    TextButton(onClick = { addTracks = selected.toList() }) { Text("Add to playlist") }
-                    TextButton(onClick = { MusicRepository.remove(selected); selected = emptySet() }) { Text("Remove from library") }
+                    TextButton(onClick = { MusicPlayback.enqueue(selected.toList(), true); selected = emptySet() }) { Text(stringResource(R.string.ui_play_next)) }
+                    TextButton(onClick = { selected.forEach(MusicRepository::favorite); selected = emptySet() }) { Text(stringResource(R.string.ui_toggle_favorites)) }
+                    TextButton(onClick = { addTracks = selected.toList() }) { Text(stringResource(R.string.ui_add_to_playlist)) }
+                    TextButton(onClick = { MusicRepository.remove(selected); selected = emptySet() }) { Text(stringResource(R.string.ui_remove_from_library)) }
                 }
                 if (tracks.isEmpty()) MusicEmpty(if (query.isNotBlank()) "No matching tracks" else "No music here yet", if (query.isNotBlank()) "Try another title, artist, album or filename." else "Download audio or import local files. Your songs remain available offline.")
             }
@@ -512,9 +519,15 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
 
             } else itemsIndexed(tracks, key = { index, _ -> trackKeys[index] }, contentType = { _, _ -> "track" }) { index, track ->
                 MusicTrackRow(track, number = playlist?.let { MusicRules.occurrenceIndex(it.tracks, tracks.map { t -> t.id }, index) + 1 }, selected = track.id in selected, selectionActive = selected.isNotEmpty(), showCheckbox = selected.isNotEmpty(), onSelect = { selected = if (track.id in selected) selected - track.id else selected + track.id },
-                        onPlay = { MusicPlayback.play(playlist?.tracks ?: tracks.map { it.id }, if (playlist != null) MusicRules.occurrenceIndex(playlist.tracks, tracks.map { it.id }, index) else index); onPlayer() }, onMore = { optionsIndex = if (playlist != null) MusicRules.occurrenceIndex(playlist.tracks, tracks.map { it.id }, index) else -1; options = track })
+                        onPlay = { MusicPlayback.play(playlist?.tracks ?: tracks.map { it.id }, if (playlist != null) MusicRules.occurrenceIndex(playlist.tracks, tracks.map { it.id }, index) else index); onPlayer() }, onMore = { optionsIndex = if (playlist != null) MusicRules.occurrenceIndex(playlist.tracks, tracks.map { it.id }, index) else -1; options = track },
+                        onStep = if (playlist == null || searching || selected.isNotEmpty()) null else { direction ->
+                            val visible = tracks.map { it.id }
+                            val from = MusicRules.occurrenceIndex(playlist.tracks, visible, index)
+                            val to = MusicRules.occurrenceIndex(playlist.tracks, visible, index + direction)
+                            if (from >= 0 && to >= 0) MusicRepository.moveInPlaylist(playlist.id, from, to)
+                        })
             }
-            if (tracks.any { !it.available }) item { TextButton(onClick = { MusicRepository.remove(tracks.filterNot { it.available }.map { it.id }.toSet()) }) { Text("Remove unavailable entries") } }
+            if (tracks.any { !it.available }) item { TextButton(onClick = { MusicRepository.remove(tracks.filterNot { it.available }.map { it.id }.toSet()) }) { Text(stringResource(R.string.ui_remove_unavailable_entries)) } }
         }
     }
     if (playlist != null || !searching && (category != "Overview" || group != null)) {
@@ -524,8 +537,11 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
                 onMore = { if (playlist != null) playlistMenu = true else libraryMenu = true },
                 addLabel = if (playlist != null) "Add phone music to playlist" else "Phone music")
             if (libraryMenu) GlassActionPopover("Library options", { libraryMenu = false }) {
-                GlassMenuItem(text = { Text("Import music from phone") }, onClick = { devicePlaylist = null; devicePicker = true; libraryMenu = false })
-                GlassMenuItem(text = { Text("Create playlist") }, onClick = { create = true; name = ""; libraryMenu = false })
+                GlassMenuItem(text = { Text(stringResource(R.string.ui_import_music_from_phone)) }, onClick = { devicePlaylist = null; devicePicker = true; libraryMenu = false })
+                GlassMenuItem(text = { Text(stringResource(R.string.ui_create_playlist)) }, onClick = { create = true; name = ""; libraryMenu = false })
+                GlassMenuItem(text = { Text(stringResource(R.string.ui_import_shared_playlist)) }, onClick = { importing = true; libraryMenu = false })
+                GlassMenuItem(text = { Text(stringResource(R.string.ui_listening_stats)) }, onClick = { MusicPlayback.shortcut.value = "analytics"; libraryMenu = false })
+                GlassMenuItem(text = { Text(stringResource(R.string.ui_duplicates_and_cleanup)) }, onClick = { cleanup = true; libraryMenu = false })
                 listOf("Title", "Artist", "Recently added", "Recently played", "Duration", "File size").forEach { choice ->
                     GlassMenuItem(text = { Text("Sort: $choice") }, onClick = { sort = choice; libraryMenu = false })
                 }
@@ -538,25 +554,32 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
                 })
             }
             if (playlistMenu && playlist != null) GlassActionPopover(playlist.name, { playlistMenu = false }) {
-                GlassMenuItem(text = { Text("Add phone music") }, onClick = { devicePlaylist = playlist.id; devicePicker = true; playlistMenu = false })
-                GlassMenuItem(text = { Text("Add playlist to queue") }, onClick = { MusicPlayback.enqueue(playlist.tracks); playlistMenu = false })
-                GlassMenuItem(text = { Text("Rename") }, onClick = { rename = true; name = playlist.name; playlistMenu = false })
-                GlassMenuItem(text = { Text("Delete playlist") }, onClick = { confirmDelete = true; playlistMenu = false })
+                GlassMenuItem(text = { Text(stringResource(R.string.ui_add_phone_music)) }, onClick = { devicePlaylist = playlist.id; devicePicker = true; playlistMenu = false })
+                GlassMenuItem(text = { Text(stringResource(R.string.ui_add_playlist_to_queue)) }, onClick = { MusicPlayback.enqueue(playlist.tracks); playlistMenu = false })
+                GlassMenuItem(text = { Text(stringResource(R.string.ui_share_as_qr_or_link)) }, onClick = { sharing = playlist; playlistMenu = false })
+                GlassMenuItem(text = { Text(stringResource(R.string.ui_rename)) }, onClick = { rename = true; name = playlist.name; playlistMenu = false })
+                GlassMenuItem(text = { Text(stringResource(R.string.ui_delete_playlist)) }, onClick = { confirmDelete = true; playlistMenu = false })
             }
         }
     }
     }
     }
     if (create || rename) GlassConfirmDialog(onDismissRequest = { create = false; rename = false }, title = { Text(if (rename) "Rename playlist" else "Create playlist") },
-        text = { OutlinedTextField(name, { name = it }, label = { Text("Playlist name") }) }, confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
+        text = { OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.ui_playlist_name)) }) }, confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
             MusicRepository.playlist(name, if (rename) playlist?.tracks.orEmpty() else selected.toList(), if (rename) playlist?.id else null); create = false; rename = false
-        }) { Text("Save") } }, dismissButton = { TextButton(onClick = { create = false; rename = false }) { Text("Cancel") } })
-    if (confirmDelete) GlassConfirmDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete playlist?") }, text = { Text("Your audio files will be kept.") }, confirmButton = { TextButton(onClick = { playlist?.let { MusicRepository.deletePlaylist(it.id) }; playlistId = null; confirmDelete = false }) { Text("Delete") } }, dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
+        }) { Text(stringResource(R.string.ui_save)) } }, dismissButton = { TextButton(onClick = { create = false; rename = false }) { Text(stringResource(R.string.ui_cancel)) } })
+    if (confirmDelete) GlassConfirmDialog(onDismissRequest = { confirmDelete = false }, title = { Text(stringResource(R.string.ui_delete_playlist_2)) }, text = { Text(stringResource(R.string.ui_your_audio_files_will_be_kept)) }, confirmButton = { TextButton(onClick = { playlist?.let { MusicRepository.deletePlaylist(it.id) }; playlistId = null; confirmDelete = false }) { Text(stringResource(R.string.ui_delete)) } }, dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.ui_cancel)) } })
     options?.let { track -> TrackOptions(track, onDismiss = { options = null }, onPlaylist = { addTracks = listOf(track.id); options = null }, onDownload = onDownload, extraActions = if (playlist != null && optionsIndex >= 0) listOf(
-        "Move up in playlist" to { if (optionsIndex > 0) MusicRepository.playlist(playlist.name, playlist.tracks.toMutableList().apply { java.util.Collections.swap(this, optionsIndex, optionsIndex - 1) }, playlist.id); options = null },
+        "Move to top" to { MusicRepository.moveInPlaylist(playlist.id, optionsIndex, 0); options = null },
+        "Move up in playlist" to { MusicRepository.moveInPlaylist(playlist.id, optionsIndex, optionsIndex - 1); options = null },
+        "Move down in playlist" to { MusicRepository.moveInPlaylist(playlist.id, optionsIndex, optionsIndex + 1); options = null },
+        "Move to bottom" to { MusicRepository.moveInPlaylist(playlist.id, optionsIndex, playlist.tracks.lastIndex); options = null },
         "Remove from playlist" to { MusicRepository.playlist(playlist.name, playlist.tracks.toMutableList().apply { removeAt(optionsIndex) }, playlist.id); options = null }
     ) else emptyList()) }
     addTracks?.let { ids -> PlaylistPicker(ids) { addTracks = null; selected = emptySet() } }
+    if (cleanup) CleanupSheet { cleanup = false }
+    sharing?.let { p -> SharePlaylistSheet(p.name, p.tracks.mapNotNull { allById[it] }) { sharing = null } }
+    if (importing) ImportPlaylistDialog("") { importing = false }
 }
 
 private fun youtubeSearchErrorMessage(raw: String?): String {
@@ -568,11 +591,12 @@ private fun youtubeSearchErrorMessage(raw: String?): String {
         else -> detail.ifBlank { "YouTube search failed. Please try again." }
     }
 }
-@Composable private fun MusicTrackRow(track: LocalTrack, number: Int? = null, selected: Boolean, selectionActive: Boolean, showCheckbox: Boolean, onSelect: () -> Unit, onPlay: () -> Unit, onMore: () -> Unit) {
+@Composable private fun MusicTrackRow(track: LocalTrack, number: Int? = null, selected: Boolean, selectionActive: Boolean, showCheckbox: Boolean, onSelect: () -> Unit, onPlay: () -> Unit, onMore: () -> Unit, onStep: ((Int) -> Unit)? = null) {
     val currentFlow=remember {MusicPlayback.state.map {it.track?.id to it.playing}.distinctUntilChanged()}
     val current by currentFlow.collectAsStateWithLifecycle(initialValue=remember {MusicPlayback.state.value.let {it.track?.id to it.playing}})
     val active=current.first==track.id
-    Column {
+    var rowHeight by remember { mutableIntStateOf(0) }
+    Column(Modifier.onSizeChanged { rowHeight = it.height }) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if(selected || active)MusicRed.copy(alpha=.10f) else Color.Transparent).heightIn(min=68.dp),verticalAlignment=Alignment.CenterVertically) {
             Box(Modifier.width(3.dp).height(34.dp).background(if(active)MusicRed else Color.Transparent,RoundedCornerShape(50)))
             if(showCheckbox)Checkbox(selected,{onSelect()},modifier=Modifier.size(40.dp))
@@ -591,9 +615,24 @@ private fun youtubeSearchErrorMessage(raw: String?): String {
             }
             Text(if(track.durationMs>0)durationLabel(track.durationMs/1000) else "—",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             IconButton(onClick=onMore) {Icon(Icons.Default.MoreHoriz,"Options for ${track.title}",Modifier.size(20.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
+            if (onStep != null) PlaylistDragHandle(track.title, { rowHeight }, onStep)
         }
         HorizontalDivider(Modifier.padding(start=if(number!=null)44.dp else 70.dp),thickness=.5.dp,color=MaterialTheme.colorScheme.onSurface.copy(alpha=.07f))
     }
+}
+/** Hold, then drag: each row height travelled moves the song one place. */
+@Composable private fun PlaylistDragHandle(title: String, rowHeight: () -> Int, onStep: (Int) -> Unit) {
+    val step by rememberUpdatedState(onStep)
+    val measured by rememberUpdatedState(rowHeight)
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Icon(Icons.Default.DragHandle, "Hold and drag to reorder $title", Modifier.size(width = 36.dp, height = 48.dp).pointerInput(Unit) {
+        var travelled = 0f
+        detectDragGesturesAfterLongPress(onDragStart = { travelled = 0f; haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }) { change, drag ->
+            change.consume(); travelled += drag.y
+            val rowHeight = measured().coerceAtLeast(1)
+            if (travelled > rowHeight) { step(1); travelled -= rowHeight } else if (travelled < -rowHeight) { step(-1); travelled += rowHeight }
+        }
+    }.padding(vertical = 12.dp, horizontal = 6.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 @Composable internal fun MusicEmpty(title: String, description: String) {
     Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -641,15 +680,15 @@ private fun youtubeSearchErrorMessage(raw: String?): String {
     var name by remember { mutableStateOf("") }
     GlassSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().heightIn(max = 540.dp).navigationBarsPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Add to playlist", style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.ui_add_to_playlist), style = MaterialTheme.typography.titleLarge)
             LazyColumn(Modifier.weight(1f, fill = false)) {
-                if (state.playlists.isEmpty()) item { Text("Create your first playlist below", Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (state.playlists.isEmpty()) item { Text(stringResource(R.string.ui_create_your_first_playlist_below), Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 itemsIndexed(state.playlists, key = { _, p -> p.id }, contentType = { _, _ -> "playlist" }) { _, p ->
                     MusicActionRow(p.name, Icons.Rounded.PlaylistPlay, { MusicRepository.addToPlaylist(p.id, ids); onDismiss() }, subtitle = "${p.tracks.size} tracks", forward = true)
                 }
             }
-            OutlinedTextField(name, { name = it }, label = { Text("New playlist name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Button(onClick = { MusicRepository.playlist(name, ids); onDismiss() }, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Create and add") }
+            OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.ui_new_playlist_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Button(onClick = { MusicRepository.playlist(name, ids); onDismiss() }, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.ui_create_and_add)) }
         }
     }
 }
@@ -661,19 +700,21 @@ private fun youtubeSearchErrorMessage(raw: String?): String {
     var section by remember { mutableStateOf("Actions") }
     val playback by MusicPlayback.state.collectAsStateWithLifecycle()
     var deleting by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    if (editing) TagEditorSheet(track) { editing = false; onDismiss() }
     BackHandler(section != "Actions") { section = "Actions" }
     GlassSheet(onDismissRequest = { if (section != "Actions") section = "Actions" else onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * .78f).dp).navigationBarsPadding().imePadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tintAlpha = .17f) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (section != "Actions") IconButton(onClick = { section = "Actions" }) { Icon(Icons.Rounded.ArrowBack, "Back to track actions") }
+                if (section != "Actions") IconButton(onClick = { section = "Actions" }) { Icon(Icons.Rounded.ArrowBack, stringResource(R.string.ui_back_to_track_actions)) }
                 else TrackArtwork(track, Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)))
                 Column(Modifier.weight(1f)) {
                     Text(if (section == "Actions") track.title else section, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(if (section == "Actions") track.artist else track.title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Box(Modifier.size(38.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .07f)), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(38.dp)) { Icon(Icons.Rounded.Close, "Close track actions", Modifier.size(19.dp)) }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(38.dp)) { Icon(Icons.Rounded.Close, stringResource(R.string.ui_close_track_actions), Modifier.size(19.dp)) }
                 }
             }
             }
@@ -682,10 +723,10 @@ private fun youtubeSearchErrorMessage(raw: String?): String {
                     if (page == "Actions") {
                         GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tintAlpha = .20f) {
                             Column(Modifier.padding(5.dp)) {
-                                if (playback.track?.id != track.id) MusicActionRow("Play now", Icons.Rounded.PlayArrow, { MusicPlayback.play(listOf(track.id)); onDismiss() }, enabled = track.available)
-                                MusicActionRow("Play next", Icons.Rounded.PlaylistPlay, { MusicPlayback.enqueue(listOf(track.id), true); onDismiss() }, enabled = track.available)
-                                MusicActionRow("Add to queue", Icons.Rounded.QueueMusic, { MusicPlayback.enqueue(listOf(track.id)); onDismiss() }, enabled = track.available)
-                                MusicActionRow("Add to playlist", Icons.Rounded.PlaylistAdd, onPlaylist, forward = true)
+                                if (playback.track?.id != track.id) MusicActionRow(stringResource(R.string.ui_play_now), Icons.Rounded.PlayArrow, { MusicPlayback.play(listOf(track.id)); onDismiss() }, enabled = track.available)
+                                MusicActionRow(stringResource(R.string.ui_play_next), Icons.Rounded.PlaylistPlay, { MusicPlayback.enqueue(listOf(track.id), true); onDismiss() }, enabled = track.available)
+                                MusicActionRow(stringResource(R.string.ui_add_to_queue), Icons.Rounded.QueueMusic, { MusicPlayback.enqueue(listOf(track.id)); onDismiss() }, enabled = track.available)
+                                MusicActionRow(stringResource(R.string.ui_add_to_playlist), Icons.Rounded.PlaylistAdd, onPlaylist, forward = true)
                                 MusicActionRow(if (track.id in state.favorites) "Remove favorite" else "Add favorite", if (track.id in state.favorites) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, { MusicRepository.favorite(track.id); onDismiss() })
                             }
                         }
@@ -704,18 +745,19 @@ private fun youtubeSearchErrorMessage(raw: String?): String {
                         }
                         GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tintAlpha = .12f) {
                             Column(Modifier.padding(5.dp)) {
-                                MusicActionRow("Track information", Icons.Rounded.Info, { section = "Track information" }, forward = true)
-                                if (track.downloadId != null && downloads.any { it.id == track.downloadId }) MusicActionRow("Open download details", Icons.Rounded.Download, { onDownload(track.downloadId); onDismiss() }, forward = true)
-                                MusicActionRow("Manage file", Icons.Rounded.FolderOpen, { section = "Manage file" }, forward = true)
+                                MusicActionRow(stringResource(R.string.ui_track_information), Icons.Rounded.Info, { section = "Track information" }, forward = true)
+                                if (track.downloadId != null && downloads.any { it.id == track.downloadId }) MusicActionRow(stringResource(R.string.ui_open_download_details), Icons.Rounded.Download, { onDownload(track.downloadId); onDismiss() }, forward = true)
+                                MusicActionRow(stringResource(R.string.ui_manage_file), Icons.Rounded.FolderOpen, { section = "Manage file" }, forward = true)
                             }
                         }
                     } else if (page == "Manage file") {
                         GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tintAlpha = .18f) {
                             Column(Modifier.padding(5.dp)) {
-                                MusicActionRow("Open file location", Icons.Rounded.FolderOpen, { runCatching { context.startActivity(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra("android.provider.extra.INITIAL_URI", Uri.parse(track.uri))) }.onFailure { MusicRepository.message.value = it.message }; onDismiss() })
-                                MusicActionRow("Remove from library", Icons.Rounded.LibraryMusic, { MusicRepository.remove(setOf(track.id)); onDismiss() }, subtitle = "Keep the audio file on your phone")
+                                if (TagEditor.editable(track)) MusicActionRow(stringResource(R.string.ui_edit_song_info), Icons.Rounded.Edit, { editing = true }, subtitle = stringResource(R.string.ui_changes_the_tags_inside_the_mp3_file))
+                                MusicActionRow(stringResource(R.string.ui_open_file_location), Icons.Rounded.FolderOpen, { runCatching { context.startActivity(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra("android.provider.extra.INITIAL_URI", Uri.parse(track.uri))) }.onFailure { MusicRepository.message.value = it.message }; onDismiss() })
+                                MusicActionRow(stringResource(R.string.ui_remove_from_library), Icons.Rounded.LibraryMusic, { MusicRepository.remove(setOf(track.id)); onDismiss() }, subtitle = stringResource(R.string.ui_keep_the_audio_file_on_your_phone))
                                 HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = .22f))
-                                MusicActionRow("Delete audio file…", Icons.Rounded.DeleteOutline, { deleting = true }, subtitle = "Permanently delete the source file", destructive = true)
+                                MusicActionRow(stringResource(R.string.ui_delete_audio_file), Icons.Rounded.DeleteOutline, { deleting = true }, subtitle = stringResource(R.string.ui_permanently_delete_the_source_file), destructive = true)
                             }
                         }
                     } else {
@@ -735,11 +777,11 @@ private fun youtubeSearchErrorMessage(raw: String?): String {
             }
         }
     }
-    if (deleting) GlassConfirmDialog(onDismissRequest = { deleting = false }, title = { Text("Permanently delete this audio file?") }, text = { Text("${track.filename}\nThis deletes the source file, including an imported file when its provider allows deletion.") }, confirmButton = { TextButton(onClick = { scope.launch {
+    if (deleting) GlassConfirmDialog(onDismissRequest = { deleting = false }, title = { Text(stringResource(R.string.ui_permanently_delete_this_audio_file)) }, text = { Text("${track.filename}\nThis deletes the source file, including an imported file when its provider allows deletion.") }, confirmButton = { TextButton(onClick = { scope.launch {
         runCatching { withContext(Dispatchers.IO) {
             val uri = Uri.parse(track.uri)
             check(context.contentResolver.delete(uri, null, null) > 0) { "Provider did not allow deletion. Delete it using your file manager." }
             MusicRepository.remove(setOf(track.id))
         } }.onFailure { MusicRepository.message.value = it.message }; deleting = false; onDismiss()
-    } }) { Text("Delete file") } }, dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } })
+    } }) { Text(stringResource(R.string.ui_delete_file)) } }, dismissButton = { TextButton(onClick = { deleting = false }) { Text(stringResource(R.string.ui_cancel)) } })
 }

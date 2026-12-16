@@ -13,6 +13,7 @@ Hertix discovers music, manages authorized media downloads and conversion, and k
 | --- | --- | --- | --- |
 | Android 8+ | Kotlin, Jetpack Compose, Media3 | JDK 17, Android SDK 36 | Development APK; production signing required |
 | Windows x64 | React 19, TypeScript, Tauri 2, Rust | Node.js 22.16+, Rust/MSVC, C++ Build Tools, Windows SDK, WebView2 | NSIS installer or portable package |
+| Linux (Terminal) | Python 3 (`curses`), `mpv`, `yt-dlp`, `ffmpeg` | Python 3.10+ (stdlib), `mpv`, `yt-dlp`, `ffmpeg` | Direct download (`hertix-tui.py` + `hertix_tui/`) |
 | iOS | No target in this repository | — | — |
 
 ## Features
@@ -44,6 +45,29 @@ Queue policies, storage mechanisms and platform integration differ between Andro
 - Access capability-aware audio effects; unsupported features are explained or disabled.
 - Navigate through Home, Downloads, Library and Settings with animated glass surfaces, native blur on Android 12+, adaptive text and system-safe spacing.
 
+### Terminal TUI (Linux)
+
+<div align="center">
+  <img src="docs/images/hertix-tui.jpg" alt="Hertix Terminal TUI" width="900" />
+</div>
+
+- Full-screen terminal dashboard (`hertix-tui.py` + `hertix_tui/`) with **Home**, **Downloads**, **Library**, **Queue**, and **Settings** tabs.
+- Live audio visualizer, album artwork preview, waveform-style progress bar, shuffle/repeat/speed controls, and local library indexing (`All Songs`, `Favorites`, `Recently Played`, `Albums`, `Artists`, `Folders`).
+- The YouTube search popup (`y`) updates as you type and previews the highlighted video. Press `m` for preview audio, `Enter` for full playback, or `d` to download a video. Kitty displays colour video. Other terminals display a moving text preview.
+- Open playlist search directly with `Y`, or paste a playlist URL with `u`. Open a result, use `Space` to toggle tracks (`A` selects all, `N` clears all), then press `Enter` to review and confirm the install. Audio installs add the selected tracks to the Hertix library and create a named playlist by default.
+- Keyboard-first navigation: `Tab` switch tabs, `Space` play/pause, `n`/`p` next/prev, `>`/`<` seek, `j`/`k` move, `/` search, `a` add folder/file, `t` theme, `?` help, `q` quit. The mouse wheel scrolls lists.
+- Synced lyrics from LRCLIB (can be turned off in Settings), crossfade, and media keys / `playerctl -p hertix` through MPRIS (needs `python-gobject`).
+- Library backup and restore in the Android app's format: `hertix backup [file]`, `hertix restore <file>`. Songs are matched by title, artist and length; audio files are not included.
+- Cloud: sync from cloud adds songs, favourites and playlists to this PC; cloud backup only creates rows that do not exist yet, so it never overwrites or deletes phone data. Single songs can be uploaded from the `o` menu.
+
+#### Themes
+
+`auto` (default) follows the active Dmon desktop theme while the player runs, and uses the classic pink palette without Dmon. Also built in: `hertix`, `void`, `carbon`, `frost`, `aurora`, `ember`, `mono`. Add your own as `~/.config/hertix/themes/<name>.json`; any colour left out comes from `void`:
+
+```json
+{"colors": {"bg0": "#101010", "fg": "#EEEEEE", "accent": "#FFAA00"}}
+```
+
 See [player behavior and persistence](docs/MUSIC_PLAYER.md) and the [device audit](docs/MUSIC_PLAYER_AUDIT.md) for tested behavior and platform limitations.
 
 ## Get started
@@ -54,6 +78,20 @@ Clone the repository:
 git clone https://github.com/ravindran-dev/Hertix.git
 cd Hertix
 ```
+
+### Terminal TUI (Direct Download — No Clone Needed)
+
+Requirements: `python3`, `mpv`, `yt-dlp`, `ffmpeg` (optional: `chafa` or Kitty/Sixel terminal for cover art).
+
+- **One-line install (no clone needed — installs `hertix` for Bash & Zsh):**
+
+```sh
+curl -fsSL https://ravindran-dev.github.io/hertix/install.sh | bash
+```
+
+Then run `hertix` in your terminal to sign in and open your songs (`hertix login` / `hertix logout` also supported).
+
+- **Direct archive download:** [Download Hertix (`main.tar.gz`)](https://github.com/ravindran-dev/Hertix/archive/refs/heads/main.tar.gz) · [Download ZIP (`main.zip`)](https://github.com/ravindran-dev/Hertix/archive/refs/heads/main.zip)
 
 ### Android
 
@@ -100,6 +138,8 @@ The applications share product identity and media workflows, while each platform
 Read the [architecture guide](docs/architecture.md) for component boundaries, data flows, recovery and extension rules.
 
 ```text
+hertix-tui.py            Terminal TUI entrypoint
+hertix_tui/              Terminal TUI modules (app, player, theme, lyrics, mpris, cloud sync, downloader)
 android/                 Native Android app, services, tests and licensing
 src/                     React interface, API boundary, store and utilities
 src-tauri/               Rust desktop runtime and media pipeline
@@ -118,6 +158,12 @@ npm ci
 npm run lint
 npm test
 npm run build
+```
+
+Terminal TUI:
+
+```sh
+python3 -B -m unittest discover -s tests/tui
 ```
 
 Android:
@@ -145,7 +191,7 @@ Instrumentation includes generated local audio and metadata fixtures; it does no
 - [Mobile UI and motion audit](docs/UI_COMPACT_AUDIT.md): device tests, responsive layouts, glass rendering, frame samples and remaining performance limits.
 - [Windows verification](docs/verification.md): dated scheduler, media, archive and packaging results.
 
-Android lock-screen controls, Bluetooth/headset behavior, real interruptions and OEM background restrictions still require broader physical-device acceptance. Crossfade, virtualizer and loudness normalization are not implemented. Audio-effect availability varies by device. Frame samples include occasional slow frames; sustained 60fps is not certified.
+Android lock-screen controls, Bluetooth/headset behavior, real interruptions and OEM background restrictions still require broader physical-device acceptance. Virtualizer and loudness normalization are not implemented. Audio-effect availability varies by device. Frame samples include occasional slow frames; sustained 60fps is not certified.
 
 YouTube availability and authentication requirements can change; an engine update may be necessary. No iOS application is included. Production Android signing and Windows code signing require publisher-controlled credentials.
 

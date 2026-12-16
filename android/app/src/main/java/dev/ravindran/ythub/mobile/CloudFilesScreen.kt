@@ -1,5 +1,6 @@
 package dev.ravindran.ythub.mobile
 
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -39,9 +40,9 @@ fun CloudFilesSection() {
     suspend fun refresh() {try {files=CloudMedia.files();usage=CloudMedia.usage()} catch(_:Exception){message="Cloud files could not be loaded. Retry when connected."}}
     LaunchedEffect(transfer.busy) {if(!transfer.busy)refresh()}
     HorizontalDivider()
-    Text("Private cloud files",style=MaterialTheme.typography.titleLarge)
+    Text(stringResource(R.string.ui_private_cloud_files),style=MaterialTheme.typography.titleLarge)
     usage?.let {Text("${it.get("used_bytes").asLong/1048576} MB reserved or stored / ${it.get("quota_bytes").asLong/1048576} MB")}
-    Text("Upload only music you own or are authorized to store. Local files remain on this phone when you delete a cloud copy.",style=MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.ui_upload_only_music_you_own_or_are_authorized_to_s),style=MaterialTheme.typography.bodySmall)
     Box {
         OutlinedButton(onClick={if(!chooserBounds.isEmpty)popoverHost?.recordTrigger(chooserBounds);menu=true},enabled=!transfer.busy,
             modifier=Modifier.onGloballyPositioned { chooserBounds=it.boundsInRoot() }) {Text(music.tracks.find {it.id==selected}?.title ?: "Choose a local song")}
@@ -51,23 +52,23 @@ fun CloudFilesSection() {
             }
         }
     }
-    Row {Checkbox(allowed,{allowed=it});Text("I’m authorized to store this audio.",Modifier.padding(top=12.dp))}
+    Row {Checkbox(allowed,{allowed=it});Text(stringResource(R.string.ui_i_m_authorized_to_store_this_audio),Modifier.padding(top=12.dp))}
     Button(onClick={music.tracks.find {it.id==selected}?.let {CloudMedia.upload(context.applicationContext,it,retry)}},enabled=allowed&&selected!=null&&!transfer.busy){Text(if(retry==null) "Upload selected song" else "Retry selected upload")}
-    if(transfer.busy){LinearProgressIndicator(progress={transfer.progress/100f},modifier=Modifier.fillMaxWidth());TextButton(onClick={CloudMedia.cancel()}){Text("Cancel transfer")}}
+    if(transfer.busy){LinearProgressIndicator(progress={transfer.progress/100f},modifier=Modifier.fillMaxWidth());TextButton(onClick={CloudMedia.cancel()}){Text(stringResource(R.string.ui_cancel_transfer))}}
     if(transfer.message.isNotBlank())Text(transfer.message)
     files.forEach {record ->
         val status=record.get("status").asString
         Text(record.get("display_name").asString,style=MaterialTheme.typography.titleSmall)
         Text("${record.get("bytes").asLong/1024} KB · $status",style=MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            if(status=="ready")TextButton(onClick={CloudMedia.download(context.applicationContext,record)},enabled=!transfer.busy){Text("Download to phone")}
-            else TextButton(onClick={retry=record;message="Select the original local song, then retry the upload."},enabled=!transfer.busy){Text("Retry upload")}
-            TextButton(onClick={deleting=record},enabled=!transfer.busy){Text("Remove cloud copy")}
+            if(status=="ready")TextButton(onClick={CloudMedia.download(context.applicationContext,record)},enabled=!transfer.busy){Text(stringResource(R.string.ui_download_to_phone))}
+            else TextButton(onClick={retry=record;message="Select the original local song, then retry the upload."},enabled=!transfer.busy){Text(stringResource(R.string.ui_retry_upload))}
+            TextButton(onClick={deleting=record},enabled=!transfer.busy){Text(stringResource(R.string.ui_remove_cloud_copy))}
         }
     }
-    TextButton(onClick={scope.launch {refresh()}},enabled=!transfer.busy){Text("Refresh files")}
+    TextButton(onClick={scope.launch {refresh()}},enabled=!transfer.busy){Text(stringResource(R.string.ui_refresh_files))}
     if(message.isNotBlank())Text(message)
-    deleting?.let {record -> GlassConfirmDialog(onDismissRequest={deleting=null},title={Text("Delete cloud copy?")},text={Text("This removes the private cloud file. Files already downloaded on this or other devices remain available.")},confirmButton={TextButton(onClick={deleting=null;scope.launch {try {CloudMedia.action("delete",record.get("id").asString);refresh()}catch(_:Exception){message="Deletion did not complete. Retry when connected."}}}){Text("Delete cloud copy")}},dismissButton={TextButton(onClick={deleting=null}){Text("Cancel")}})}
+    deleting?.let {record -> GlassConfirmDialog(onDismissRequest={deleting=null},title={Text(stringResource(R.string.ui_delete_cloud_copy_2))},text={Text(stringResource(R.string.ui_this_removes_the_private_cloud_file_files_alread))},confirmButton={TextButton(onClick={deleting=null;scope.launch {try {CloudMedia.action("delete",record.get("id").asString);refresh()}catch(_:Exception){message="Deletion did not complete. Retry when connected."}}}){Text(stringResource(R.string.ui_delete_cloud_copy))}},dismissButton={TextButton(onClick={deleting=null}){Text(stringResource(R.string.ui_cancel))}})}
 }
 
 @Composable
@@ -87,6 +88,6 @@ fun AccountExportButton() {
             context.contentResolver.openOutputStream(uri,"wt")?.bufferedWriter()?.use {it.write(result.toString())} ?: error("File unavailable")
         };message="Account metadata exported. Audio files are not included."} catch(_:Exception){message="Export failed. Retry when connected."}
     } }
-    AccountActionButton("Export account data", Icons.Outlined.FileDownload, {launcher.launch("hertix-account-export.json")}, subtitle="Save your account metadata as JSON")
+    AccountActionButton("Export account data", Icons.Outlined.FileDownload, {launcher.launch("hertix-account-export.json")}, subtitle=stringResource(R.string.ui_save_your_account_metadata_as_json))
     if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }

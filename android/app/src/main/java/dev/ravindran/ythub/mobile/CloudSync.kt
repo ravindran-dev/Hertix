@@ -141,7 +141,13 @@ object CloudSync {
                 check(CloudBackupPolicy.permitsMetadata(context) && CloudBackupPolicy.networkAllowed(context)) { "Backup paused by permission or network" }
                 val op=iterator.next(); if(op.status=="conflict") continue
                 op.status="in-progress";op.attempt_count++;save("Syncing")
-                val response=CloudAccount.api("/rest/v1/rpc/apply_sync_operation","POST",JsonObject().apply { addProperty("operation_id",op.operation_id);addProperty("entity_type",op.entity_type);addProperty("entity_id",op.entity_id);addProperty("expected_version",op.expected_version);add("patch",op.patch) },owner).asJsonObject
+                val response=try {
+                    CloudAccount.api("/rest/v1/rpc/apply_sync_operation","POST",JsonObject().apply { addProperty("operation_id",op.operation_id);addProperty("entity_type",op.entity_type);addProperty("entity_id",op.entity_id);addProperty("expected_version",op.expected_version);add("patch",op.patch) },owner).asJsonObject
+                } catch(e: CloudHttpException) {
+                    if(!CloudRetryPolicy.rejectsOneChange(e.status)) throw e
+                    // The server refused this change only; the ones queued behind it must still go.
+                    op.status="failed";op.last_error=e.message;save("Syncing");continue
+                }
                 if(response.get("status").asString=="conflict" && SyncConflictRules.matches(op.patch,response.get("remote")?.takeUnless {it.isJsonNull}?.asJsonObject)) iterator.remove()
                 else if(response.get("status").asString=="conflict") { op.status="conflict";op.remote=response.get("remote")?.takeUnless { it.isJsonNull }?.asJsonObject;op.last_error="Changed on another device" } else if(response.get("status").asString=="applied") iterator.remove() else error("Invalid response")
                 save("Syncing")
@@ -165,7 +171,7 @@ object CloudSync {
                 if(cache.queue.none { it.entity_type==entity && it.entity_id==item }) {cache.deferred.remove(key);add(entity,item,patch)}
             }
             reconcileIdentical();baseline=MusicRepository.state.value;cache.lastSync=Instant.now().toString();failures=0;nextTry=0
-            save(if(cache.queue.any {it.status=="conflict"}) "Needs review" else if(cache.queue.isEmpty()) "Synced" else "Waiting to sync")
+            save(if(cache.queue.any {it.status=="conflict"}) "Needs review" else if(cache.queue.any {it.status=="failed"}) "Sync failed" else if(cache.queue.isEmpty()) "Synced" else "Waiting to sync")
         } catch(e: CancellationException) {
             cache.queue.filter {it.status=="in-progress"}.forEach {it.status="pending"}
             runCatching {save("Backup paused")}
