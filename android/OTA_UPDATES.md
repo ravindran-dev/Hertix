@@ -10,6 +10,10 @@ Hertix checks the latest stable release in the existing `ravindran-dev/Hertix` r
 4. Also configure the public client settings `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. The release workflow fails before building if either is absent; without them, account and cloud-sync functionality is compiled out of the application configuration.
 5. Push a tag matching the version, such as `v1.0.21`. `.github/workflows/android-release.yml` builds and publishes a Hertix-named APK asset. The in-app checker reads the stable release API and selects the APK asset.
 
+## v1.0.30
+
+- New logo on the launcher, splash, notifications, widgets and in-app wordmark. No data, permission or dependency changes.
+
 ## v1.0.29
 
 - New lyrics page, one lyrics language for every song, kept scroll positions and light theme fixes. Existing libraries and saved lyrics are kept.

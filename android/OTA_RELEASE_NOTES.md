@@ -1,3 +1,9 @@
+Hertix 1.0.30
+
+- New Hertix logo: an H made of two music notes. It is on the app icon, startup screen, Home header, widgets, notifications, Quick Settings tile and recap cards.
+
+Your library, playlists, favorites and play history are kept.
+
 Hertix 1.0.29
 
 New

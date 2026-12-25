@@ -1,13 +1,13 @@
 <resources>
     <style name="AppTheme" parent="AppTheme.Base">
         <item name="android:windowSplashScreenBackground">#090A0D</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/hertix_symbol</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/hertix_splash</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
         <item name="android:windowSplashScreenAnimationDuration">0</item>
     </style>
     <style name="AppTheme.Light" parent="AppTheme.Light.Base">
         <item name="android:windowSplashScreenBackground">@color/hertix_window_light</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/hertix_symbol</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/hertix_splash</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
         <item name="android:windowSplashScreenAnimationDuration">0</item>
     </style>

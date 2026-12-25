@@ -1,19 +1,18 @@
 # Hertix brand assets and migration
 
-Hertix uses the supplied transparent artwork in the repository root:
-
-- `Neon Gradient H Music Logo.png` — gradient H/play symbol source.
-- `Hertix Gradient Audio Logo.png` — wordmark source.
+The logo is an H drawn as two joined music notes, with a cyan, violet and pink gradient. The supplied vector sources are in `docs/branding/`: the app icon, the mark (gradient, white, black) and the wordmark for dark and light surfaces.
 
 Generated assets are in `public/`:
 
-- `hertix-symbol.png` — transparent symbol used by web and Android UI.
-- `hertix-logo.png` and `hertix-logo-dark.png` — transparent supplied wordmark for dark surfaces.
-- `hertix-icon.png` — dark-backed square icon.
-- `hertix-favicon.png` — compact transparent favicon.
-- `hertix-splash.png` — dark splash art with centered symbol.
+- `hertix-symbol.png` — transparent gradient mark used by web and desktop UI.
+- `hertix-logo.png` and `hertix-logo-dark.png` — wordmark for dark surfaces.
+- `hertix-logo-light.png` — wordmark for light surfaces.
+- `hertix-icon.png` and `hertix-favicon.png` — app icon tile.
+- `hertix-splash.png` — dark splash art with centered mark.
 
-The Windows Tauri package uses the generated multi-size platform artwork under `src-tauri/icons/`, including ICO and ICNS files. Android launcher resources are in `android/app/src/main/res/mipmap-*`; the adaptive icon uses a separately scaled foreground and the `#09090D` background. The app splash screen uses the transparent symbol on its dark system splash background. Android status-bar notifications use a monochrome H/play vector, as required by Android's notification icon rendering.
+The in-app wordmarks leave out the "Feel every frequency" tagline because it is unreadable at header size.
+
+The Windows Tauri package uses the multi-size platform artwork under `src-tauri/icons/`, including ICO and ICNS files. Android launcher resources are in `android/app/src/main/res/mipmap-*`; the adaptive icon uses `hertix_launcher_foreground` over `hertix_launcher_background`. Android 12+ clips splash icons to a circle two thirds of their width, so the splash uses `hertix_splash`, a smaller copy of the mark. Notifications and the Quick Settings tile use `hertix_notification.xml`, the same mark as a white vector. The terminal player uses `hertix_tui/hertix-symbol.png` and the ANSI copy in `hertix_tui/cloud.py`.
 
 The brand palette is centralized in desktop CSS custom properties and `MobileUi` in `MusicDesign.kt`: violet `#702BFF`, purple `#9B35F5`, magenta `#E42BAF`, pink `#FF438A`, orange `#FF922E`, and near-black surfaces.
 

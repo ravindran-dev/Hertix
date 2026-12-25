@@ -1,6 +1,6 @@
 # Hertix for Android
 
-A native Kotlin / Jetpack Compose app with the Hertix gradient H/play logo, dark and light themes, a local media library and player. This project is separate from the Windows Tauri app.
+A native Kotlin / Jetpack Compose app with the Hertix gradient music-note H logo, dark and light themes, a local media library and player. This project is separate from the Windows Tauri app.
 
 ## Build
 

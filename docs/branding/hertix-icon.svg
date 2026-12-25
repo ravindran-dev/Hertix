@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Hertix app icon">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1C1638"/><stop offset="1" stop-color="#07060F"/></linearGradient>
+<radialGradient id="halo" cx="0.5" cy="0.48" r="0.5"><stop offset="0" stop-color="#7C5CFF" stop-opacity="0.34"/><stop offset="1" stop-color="#7C5CFF" stop-opacity="0"/></radialGradient>
+<linearGradient id="mark" gradientUnits="userSpaceOnUse" x1="330" y1="40" x2="100" y2="385"><stop offset="0" stop-color="#5EF2FF"/><stop offset="0.5" stop-color="#7C6CFF"/><stop offset="1" stop-color="#FF4FB8"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/><stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.04"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.08"/></linearGradient>
+<linearGradient id="shine" gradientUnits="userSpaceOnUse" x1="200" y1="40" x2="220" y2="300"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.45"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
+</defs>
+<rect x="32" y="32" width="960" height="960" rx="224" fill="url(#bg)"/>
+<rect x="32" y="32" width="960" height="960" rx="224" fill="url(#halo)"/>
+<rect x="34" y="34" width="956" height="956" rx="222" fill="none" stroke="url(#rim)" stroke-width="4"/>
+<g transform="translate(512 512) skewX(-8) scale(1.8) translate(-209 -210.5)">
+<path d="M137 88L175 78V194C198 160 224 158 244 178C264 198 284 198 305 166V48L343 38V302C343 332 312 354 281 354C258 354 243 342 243 325C243 299 275 276 305 276V210C282 242 254 244 233 223C214 204 196 205 175 236V332C175 362 144 383 113 383C90 383 75 372 75 355C75 329 107 307 137 307Z" fill="url(#mark)" opacity="0.7" filter="url(#glow)"/>
+<path d="M137 88L175 78V194C198 160 224 158 244 178C264 198 284 198 305 166V48L343 38V302C343 332 312 354 281 354C258 354 243 342 243 325C243 299 275 276 305 276V210C282 242 254 244 233 223C214 204 196 205 175 236V332C175 362 144 383 113 383C90 383 75 372 75 355C75 329 107 307 137 307Z" fill="url(#mark)"/>
+<path d="M137 88L175 78V194C198 160 224 158 244 178C264 198 284 198 305 166V48L343 38V302C343 332 312 354 281 354C258 354 243 342 243 325C243 299 275 276 305 276V210C282 242 254 244 233 223C214 204 196 205 175 236V332C175 362 144 383 113 383C90 383 75 372 75 355C75 329 107 307 137 307Z" fill="none" stroke="url(#shine)" stroke-width="2.5"/>
+</g>
+</svg>
