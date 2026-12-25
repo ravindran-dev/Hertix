@@ -121,15 +121,19 @@ internal fun GlassControlSurface(modifier: Modifier = Modifier, dark: Boolean = 
     val glassLayer = backdrop ?: LocalGlassScene.current?.layer ?: ambientBackdrop
     val useReference = Build.VERSION.SDK_INT >= 31 && (dockBackdrop != null || backdrop != null)
     val fill = if (dark) Color(0xFF121212) else Color(0xFFFAFAFA)
+    // Ink labels need a stronger veil on light glass: dark covers and cards behind it would swallow them.
+    val veil = (tintAlpha ?: .20f).let { if (dark) it else it + (1f - it) * .7f }
     val rim = Brush.verticalGradient(listOf(Color.White.copy(alpha=if(dark).24f else .75f),Color.White.copy(alpha=.035f),Color.White.copy(alpha=.12f)))
+    val outline = if (dark) Color.Transparent else MaterialTheme.colorScheme.onSurface.copy(alpha = .10f)
     Box(modifier.graphicsLayer { scaleX = 1f - .018f * compression; scaleY = 1f - .035f * compression }
-        .then(if (useReference) Modifier.clip(shape).referenceGlass(shape, dark, glassLayer, if (backdrop != null) contentOrigin else LocalGlassScene.current?.origin ?: Offset.Zero, dockBackdrop, tintAlpha ?: .20f)
+        .then(if (useReference) Modifier.clip(shape).referenceGlass(shape, dark, glassLayer, if (backdrop != null) contentOrigin else LocalGlassScene.current?.origin ?: Offset.Zero, dockBackdrop, veil)
             else Modifier.shadow(3.dp,shape).clip(shape).border(.5.dp,rim,shape))
+        .border(.75.dp, outline, shape)
         .onGloballyPositioned { origin.value = if (screenPosition) it.positionOnScreen() else it.positionInRoot() }) {
         if(!useReference) Box(Modifier.matchParentSize()) {
             if(glassLayer!=null)GlassBackdrop(glassLayer,if(backdrop!=null)contentOrigin else Offset.Zero,origin,magnification=1f)
             // Use the same restrained translucent tint on older Android releases as well.
-            Box(Modifier.matchParentSize().background(fill.copy(alpha=(tintAlpha ?: .20f).coerceIn(.12f, .48f))))
+            Box(Modifier.matchParentSize().background(fill.copy(alpha=veil.coerceIn(.12f, if (dark) .48f else .9f))))
         }
         Box(Modifier.matchParentSize().drawBehind { drawRect(highlightColor.copy(alpha = highlight)) })
         CompositionLocalProvider(LocalGlassInteraction provides if (flexible) interaction else null) { content() }
@@ -165,13 +169,13 @@ internal fun FloatingPlaybackDock(destination: String, onExplore: () -> Unit, on
                 val target = (width + 6.dp) * selectedIndex.coerceAtLeast(0)
                 val position by animateDpAsState(target, spring(dampingRatio = .68f, stiffness = 420f), label = "Liquid tab travel")
                 if (selectedIndex >= 0) Box(Modifier.offset(x = position + 3.dp).width((width - 6.dp).coerceAtLeast(1.dp)).fillMaxHeight().padding(vertical = 3.dp)
-                    .testTag("nav-selection").clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = if(dark) .14f else .5f)).border(.5.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(50)))
+                    .testTag("nav-selection").clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.glassSelection(.14f)).border(.5.dp, MaterialTheme.colorScheme.glassLine(.12f), RoundedCornerShape(50)))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     tabs.forEach { (label, icon, action) ->
                         val active = destination == label
                         // The English label stays the identifier; only what is shown and read out is translated.
                         val shown = stringResource(when (label) { "Home" -> R.string.nav_home; "Explore" -> R.string.nav_explore; "Library" -> R.string.nav_library; else -> R.string.nav_search })
-                        val ink = (if(dark) Color.White else Color.Black).copy(alpha = if(active) 1f else .65f)
+                        val ink = (if(dark) Color.White else Color.Black).copy(alpha = if(active) 1f else if(dark) .65f else .72f)
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(50)).semantics { selected = active }.glassTouch(action).padding(vertical = 5.dp).testTag("nav-$label"), horizontalAlignment = Alignment.CenterHorizontally) {
                             if (label == "Library") LibraryTabGlyph(ink) else Icon(icon, shown, Modifier.size(28.dp), tint = ink)
                             Text(shown, fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)
@@ -277,7 +281,7 @@ internal fun PairedGlassActions(onAdd: () -> Unit, onMore: () -> Unit, addLabel:
             LocalAccountAction.current?.let { account ->
                 AccountAvatar(account, Modifier.testTag("account-avatar"), size = 40.dp)
                 Spacer(Modifier.width(8.dp))
-                Box(Modifier.width(.5.dp).height(20.dp).align(Alignment.CenterVertically).background(Color.White.copy(alpha=.10f)))
+                Box(Modifier.width(.5.dp).height(20.dp).align(Alignment.CenterVertically).background(MaterialTheme.colorScheme.glassLine(.10f)))
                 Spacer(Modifier.width(8.dp))
             }
             GlassIconButton(Icons.Rounded.MoreHoriz, moreLabel, onMore, glyph = 22.dp)

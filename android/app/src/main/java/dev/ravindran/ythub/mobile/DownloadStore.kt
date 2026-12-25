@@ -27,7 +27,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class YTHubApplication : Application() {
-    override fun onCreate() { super.onCreate(); DownloadStore.init(this); MusicRepository.init(this); MusicPlayback.init(this); CloudAccount.init(this); CloudBackupPolicy.init(this) }
+    override fun onCreate() { super.onCreate(); DownloadStore.init(this); MusicRepository.init(this); MusicPlayback.init(this); CloudAccount.init(this); CloudBackupPolicy.init(this); HertixAlerts.schedule(this) }
 }
 
 object DownloadStore {
@@ -89,6 +89,7 @@ object DownloadStore {
         context.getSharedPreferences("ythub", Context.MODE_PRIVATE).edit().putString("settings", gson.toJson(_prefs.value)).apply()
         schedule()
         scheduleRecoveryIfNeeded()
+        HertixAlerts.schedule(context)
     }
     private fun persist() {
         val temporary = File(context.filesDir, "downloads.json.tmp")
@@ -495,7 +496,7 @@ object DownloadStore {
                 uris = uris.toList(), zipUri = zipUri.ifBlank { it.zipUri }, mime = if (item.audio) "audio/mpeg" else "video/mp4",
                 line = "$completed downloaded${if (failures > 0) " · $failures failed" else " · saved to ${item.options.folderName}"}",
                 error = if (failures > 0) "$failures playlist tracks failed. Retry failed tracks to download only the unfinished items." else "") }
-            if (failures == 0) { directory.deleteRecursively(); DownloadService.notifyFinished(context, current(item.id)) }
+            if (failures == 0) { directory.deleteRecursively(); DownloadService.notifyFinished(context, current(item.id)) } else DownloadService.notifyFailed(context, current(item.id))
             scheduleRecoveryIfNeeded()
             if (item.audio && (MusicRepository.state.value.settings.autoAdd || MusicRepository.state.value.settings.autoPlayDownload || item.createsLibraryPlaylist(MusicRepository.state.value.settings.downloadPlaylists))) {
                     MusicRepository.rescan(MusicRepository.state.value.settings.autoPlayDownload)
@@ -506,6 +507,7 @@ object DownloadStore {
             }
         } catch (e: Exception) {
             change(item.id) { if (it.state in listOf("Paused", "Cancelled")) it else it.copy(state = "Failed", error = e.message?.takeLast(1600) ?: "Download failed", line = "Tap retry to continue") }
+            DownloadService.notifyFailed(context, current(item.id))
             scheduleRecoveryIfNeeded()
         }
     }

@@ -455,6 +455,7 @@ class MusicPlaybackService : MediaLibraryService() {
         activeDeck.addMediaItems(insertAt, items)
         if (activeDeck.shuffleModeEnabled) activeDeck.setShuffleOrder(shuffleOrder(QueueOrder.insert(order, insertAt, items.size, at)))
     }
+    internal fun livePosition(): Long = activeDeck.currentPosition.coerceAtLeast(0)
     internal fun removeFromQueue(position: Int) {
         val order = order()
         if (position > position(order) && position in order.indices) activeDeck.removeMediaItem(order[position])
@@ -607,6 +608,8 @@ object MusicPlayback {
             }.onFailure { pending.clear(); error.value = "Player connection failed: ${it.message}" }
         }, ContextCompat.getMainExecutor(context))
     }
+    /** The player's own clock, exact at any moment; [state] is only refreshed twice a second. Main thread only. */
+    fun livePosition(): Long = engine?.livePosition() ?: _state.value.position
     fun restore() = command { }
     fun play(ids: List<String>, start: Int = 0) = command { p ->
         val tracks = MusicRepository.state.value.tracks.associateBy { it.id }

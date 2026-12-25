@@ -1,3 +1,5 @@
 <resources>
     <color name="hertix_launcher_background">#09090D</color>
+    <color name="hertix_window_dark">#09090D</color>
+    <color name="hertix_window_light">#F7F6FA</color>
 </resources>

@@ -209,7 +209,7 @@ internal enum class CurvedPlaybackGlyph { Shuffle, Loop, LoopOne }
     Slider(value = value.coerceIn(valueRange), onValueChange = onValueChange, valueRange = valueRange,
         onValueChangeFinished = onValueChangeFinished, enabled = enabled, interactionSource = interaction,
         modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = description },
-        thumb = { Box(Modifier.size(if(showThumb) 10.dp else 0.dp).background(Color.White, CircleShape)) },
+        thumb = { Box(Modifier.size(if(showThumb) 10.dp else 0.dp).background(if (MaterialTheme.colorScheme.isLight) sliderInk else Color.White, CircleShape)) },
         track = {
             Canvas(Modifier.fillMaxWidth().height(thickness.dp)) {
                 val height = size.height

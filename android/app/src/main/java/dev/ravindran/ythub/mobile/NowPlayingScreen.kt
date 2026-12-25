@@ -11,7 +11,6 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -207,18 +206,18 @@ private val Accent = MobileUi.accent
                     Text(track.artist, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Color.White.copy(alpha = .12f))
+            HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.glassLine(.12f))
             MusicActionRow(stringResource(R.string.ui_play_next), Icons.Rounded.PlaylistPlay, { MusicPlayback.enqueue(listOf(track.id), true); options = false }, enabled = track.available)
             MusicActionRow(stringResource(R.string.ui_add_to_queue), Icons.Rounded.QueueMusic, { MusicPlayback.enqueue(listOf(track.id)); options = false }, enabled = track.available)
             MusicActionRow(stringResource(R.string.ui_add_to_playlist), Icons.Rounded.PlaylistAdd, { options = false; addPlaylist = true })
             MusicActionRow(if (track.id in library.favorites) "Remove favorite" else "Add favorite", if (track.id in library.favorites) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, { MusicRepository.favorite(track.id); options = false })
-            HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Color.White.copy(alpha = .12f))
+            HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.glassLine(.12f))
             MusicActionRow(stringResource(R.string.ui_lyrics), Icons.Rounded.Lyrics, { options = false; panel = "Lyrics" })
             MusicActionRow(stringResource(R.string.ui_sleep_timer), Icons.Rounded.Schedule, { options = false; panel = "Timer" })
             MusicActionRow(stringResource(R.string.ui_audio_output), Icons.Rounded.DevicesOther, { options = false; panel = "Output" })
             MusicActionRow("Skip backward ${library.settings.skipBackward}s", Icons.Rounded.FastRewind, { MusicPlayback.seek(MusicPlayback.state.value.position - library.settings.skipBackward * 1000); options = false })
             MusicActionRow("Skip forward ${library.settings.skipForward}s", Icons.Rounded.FastForward, { MusicPlayback.seek(MusicPlayback.state.value.position + library.settings.skipForward * 1000); options = false })
-            HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Color.White.copy(alpha = .12f))
+            HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.glassLine(.12f))
             MusicActionRow(stringResource(R.string.ui_track_information), Icons.Rounded.Info, { options = false; panel = "Info" })
             if (track.downloadId != null) MusicActionRow(stringResource(R.string.ui_open_download_details), Icons.Rounded.Download, { options = false; onDownload(track.downloadId) })
             MusicActionRow(stringResource(R.string.ui_manage_file_and_library_entry), Icons.Rounded.FolderOpen, { options = false; showTrackOptions = true })
@@ -231,7 +230,7 @@ private val Accent = MobileUi.accent
     }
 }
 /** Position ticks only recompose the seek controls, never the artwork or full player. */
-@Composable private fun PlayerSeekSection(trackId:String) {
+@Composable internal fun PlayerSeekSection(trackId:String) {
     val ticks=remember(trackId) {MusicPlayback.state.map {it.position to it.duration}.distinctUntilChanged()}
     val clock by ticks.collectAsStateWithLifecycle(initialValue=remember(trackId){MusicPlayback.state.value.let {it.position to it.duration}})
     var seeking by remember(trackId) {mutableStateOf<Float?>(null)}
@@ -269,7 +268,7 @@ private val Accent = MobileUi.accent
             itemsIndexed(upcoming, key = { index, _ -> queueKeys[index] }) { offset, id ->
                 val index = player.index + offset
                 val track = library.tracks.find { it.id == id }
-                Row(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null).fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(18.dp)).clickable(onClickLabel = "Play from here") { MusicPlayback.jumpTo(index) }.background(if (index == player.index) Accent.copy(alpha = .10f) else MaterialTheme.colorScheme.surface).border(1.dp, if (index == player.index) Accent.copy(alpha = .35f) else Color.White.copy(alpha = .05f), RoundedCornerShape(18.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null).fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(18.dp)).clickable(onClickLabel = "Play from here") { MusicPlayback.jumpTo(index) }.background(if (index == player.index) Accent.copy(alpha = .10f) else MaterialTheme.colorScheme.surface).border(1.dp, if (index == player.index) Accent.copy(alpha = .35f) else MaterialTheme.colorScheme.glassLine(.05f), RoundedCornerShape(18.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     TrackArtwork(track, Modifier.size(36.dp))
                     Column(Modifier.weight(1f).padding(start = 12.dp)) { Text(track?.title ?: "Unavailable track", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold); Text(track?.artist.orEmpty(), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis); if (index == player.index) Text(stringResource(R.string.ui_now_playing), style = MaterialTheme.typography.labelSmall, color = Accent) }
                     if (track != null) IconButton(onClick = { optionIndex = index; options = track }) { Icon(Icons.Default.MoreHoriz, stringResource(R.string.ui_queue_track_options)) }
@@ -295,148 +294,6 @@ private val Accent = MobileUi.accent
         "Remove from queue" to { MusicPlayback.remove(optionIndex); options = null }
     ) else emptyList()) }
     addPlaylist?.let { track -> PlaylistPicker(listOf(track.id)) { addPlaylist = null } }
-}
-@Composable private fun LyricsPanel(track: LocalTrack) {
-    val player by MusicPlayback.state.collectAsStateWithLifecycle()
-    val library by MusicRepository.state.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    val savedLyrics = library.tracks.firstOrNull { it.id == track.id }?.lyrics.orEmpty()
-    val lyrics = savedLyrics.ifBlank { track.lyrics }
-    val lines = remember(lyrics) { parseLyrics(lyrics) }
-    val hasSyncedTiming = remember(lines) { lines.isNotEmpty() }
-    val tamilLyrics = remember(lyrics) { Tanglish.isTamil(lyrics) }
-    var tanglish by remember(track.id) { mutableStateOf(true) }
-    val displayedLyrics = remember(lyrics, tamilLyrics, tanglish) { if (tamilLyrics && tanglish) Tanglish.convert(lyrics) else lyrics }
-    val displayedLines = remember(lines, tamilLyrics, tanglish) {
-        if (tamilLyrics && tanglish) lines.map { it.copy(text = Tanglish.convert(it.text)) } else lines
-    }
-    val list = rememberLazyListState()
-    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val syncLabel = stringResource(R.string.stats_lyric_sync_label)
-    var auto by remember { mutableStateOf(true) }
-    var lyricCard by remember(track.id) { mutableStateOf(false) }
-    var lookupAttempt by remember(track.id) { mutableIntStateOf(0) }
-    var lookupState by remember(track.id) { mutableStateOf("loading") }
-    var lookupError by remember(track.id) { mutableStateOf("") }
-    // Playback publishes every 500 ms; interpolate so highlighted lines change on time.
-    val position by produceState(player.position, player.position, player.playing) {
-        var estimate = player.position
-        value = estimate
-        while (player.playing) { delay(100); estimate += (100 * library.settings.speed).toLong(); value = estimate }
-    }
-    val offset = library.lyricOffsets[track.id] ?: 0L
-    val active = if (hasSyncedTiming) lines.indexOfLast { it.timeMs <= position + offset } else -1
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) scope.launch {
-        runCatching { MusicRepository.attachLyrics(track.id, uri) }.onFailure { MusicRepository.message.value = it.message }
-    } }
-    LaunchedEffect(track.id, lyrics, lookupAttempt) {
-        if (lyrics.isNotBlank() && hasSyncedTiming && lookupAttempt == 0) {
-            lookupState = "available"
-            return@LaunchedEffect
-        }
-        val requestedTrackId = track.id
-        lookupState = if (lyrics.isBlank()) "loading" else "available"
-        lookupError = ""
-        try {
-            val found = LyricsRepository.find(track, forceLookup = lookupAttempt > 0)
-            if (track.id != requestedTrackId) return@LaunchedEffect
-            if (found.isNullOrBlank()) lookupState = if (lyrics.isBlank()) "missing" else "available"
-            else {
-                // A new version has its own timing; an old correction no longer applies.
-                if (found != lyrics) MusicRepository.lyricOffset(requestedTrackId, 0)
-                MusicRepository.saveLyrics(requestedTrackId, found)
-                lookupState = "available"
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            if (track.id == requestedTrackId && lyrics.isBlank()) {
-                lookupError = failure.message ?: "Could not look up lyrics."
-                lookupState = "error"
-            }
-        }
-    }
-    LaunchedEffect(active, auto, hasSyncedTiming) { if (hasSyncedTiming && auto && active >= 0 && !list.isScrollInProgress) list.animateScrollToItem(active) }
-
-    Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 18.dp).padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))) { TrackArtwork(track, Modifier.fillMaxSize()) }
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.ui_lyrics), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(track.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                Text(track.artist, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (lines.isNotEmpty() || tamilLyrics) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (tamilLyrics) TextButton(onClick = { tanglish = !tanglish }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text(if (tanglish) "Tanglish" else "தமிழ்", maxLines = 1, style = MaterialTheme.typography.labelMedium)
-            }
-            Spacer(Modifier.weight(1f))
-            if (lines.isNotEmpty()) {
-                TextButton(onClick = { auto = !auto }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text(if (auto) "Auto-scroll on" else "Auto-scroll off", maxLines = 1, style = MaterialTheme.typography.labelMedium) }
-                TextButton(onClick = { auto = true; scope.launch { if (active >= 0) list.animateScrollToItem(active) } }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text(stringResource(R.string.ui_current_line), maxLines = 1, style = MaterialTheme.typography.labelMedium) }
-            }
-        }
-        if (hasSyncedTiming) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            TextButton(onClick = { MusicRepository.lyricOffset(track.id, offset - 500) }) { Text(stringResource(R.string.ui_later)) }
-            TextButton(onClick = { MusicRepository.lyricOffset(track.id, 0) }, enabled = offset != 0L) {
-                Text("Timing ${if (offset > 0) "+" else ""}${offset / 1000f}s")
-            }
-            TextButton(onClick = { MusicRepository.lyricOffset(track.id, offset + 500) }) { Text(stringResource(R.string.ui_earlier)) }
-        }
-        if (hasSyncedTiming) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.stats_lyric_sync_hint), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = { lookupAttempt++ }, enabled = lookupState != "loading") { Text(stringResource(R.string.stats_lyric_other), style = MaterialTheme.typography.labelMedium) }
-        }
-        if (lyrics.isBlank() && lookupState == "loading") {
-            GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tintAlpha = .18f) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
-                    Text(stringResource(R.string.ui_searching_lyric_catalogs), style = MaterialTheme.typography.bodyLarge)
-                    Text(stringResource(R.string.ui_checking_lyrics_catalogs_for_a_match_in_this_rec), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        } else if (lyrics.isBlank() && lookupState == "missing") {
-            GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tintAlpha = .18f) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Icon(Icons.Rounded.Lyrics, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
-                    Text(stringResource(R.string.ui_lyrics_not_found_in_the_connected_catalogs), style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    Text(stringResource(R.string.ui_you_can_search_again_or_import_a_lyrics_file_for), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                }
-            }
-        } else if (lyrics.isBlank() && lookupState == "error") {
-            GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tintAlpha = .18f) {
-                Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
-                    Text(lookupError, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                }
-            }
-        } else if (lines.isEmpty()) {
-            Text(displayedLyrics, Modifier.fillMaxWidth().heightIn(max = 400.dp).verticalScroll(rememberScrollState()).padding(vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
-        } else {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp), state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                itemsIndexed(displayedLines) { i, line ->
-                    Text(line.text, color = if (i == active) Accent else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.fillMaxWidth().then(if (hasSyncedTiming) Modifier.combinedClickable(onLongClickLabel = syncLabel,
-                            onLongClick = { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); auto = true; MusicRepository.lyricOffset(track.id, line.timeMs - position) },
-                            onClick = { MusicPlayback.seek((line.timeMs - offset).coerceAtLeast(0)) }) else Modifier).padding(vertical = 6.dp))
-                }
-            }
-        }
-        if (lyrics.isNotBlank() && lookupState == "available") Text(stringResource(R.string.ui_lyrics_online_catalog_or_local_file), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (lyrics.isNotBlank()) TextButton(onClick = { lyricCard = true }) { Text(stringResource(R.string.ui_share_a_few_lines)) }
-        if (lyricCard) LyricCardSheet(track, (if (lines.isEmpty()) displayedLyrics.lines() else displayedLines.map { it.text }).filter { it.isNotBlank() }) { lyricCard = false }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (lyrics.isBlank()) Button(onClick = { lookupAttempt++ }, enabled = lookupState != "loading", contentPadding = PaddingValues(horizontal = 8.dp),
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.ui_search_again), maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
-            }
-            OutlinedButton(onClick = { picker.launch(arrayOf("text/*", "application/octet-stream")) }, contentPadding = PaddingValues(horizontal = 8.dp),
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.ui_import_lyrics), maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
-            }
-        }
-    }
 }
 @Composable private fun SleepPanel(onDone: () -> Unit) {
     val player by MusicPlayback.state.collectAsStateWithLifecycle()

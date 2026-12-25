@@ -15,8 +15,8 @@ android {
             buildConfigField("String", key, "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
         }
         // Keep versionCode monotonic from semantic versions: major*1,000,000 + minor*1,000 + patch.
-        versionCode = 1_000_028
-        versionName = "1.0.28"
+        versionCode = 1_000_029
+        versionName = "1.0.29"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -61,6 +61,7 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.google.code.gson:gson:2.13.1")
+    implementation("com.google.mlkit:translate:17.0.3") // on-device lyric translation; models download on first use
     implementation("com.google.zxing:core:3.5.3") // QR codes for playlist sharing; pure Java, no permissions
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")

@@ -88,6 +88,7 @@ import kotlin.math.roundToInt
                 MusicToggle(stringResource(R.string.ui_create_downloaded_playlists), prefs.downloadPlaylists) { value -> change { it.copy(downloadPlaylists = value) } }
                 Text(stringResource(R.string.ui_save_and_reorder_the_current_queue_from_now_play), style = MaterialTheme.typography.bodySmall)
             }
+            MusicSettingsSection(stringResource(R.string.ui_lyrics), stringResource(R.string.lyrics_settings_summary)) { LyricsLanguageChoices(prefs) }
             MusicSettingsSection(stringResource(R.string.ui_background_playback), stringResource(R.string.ui_keep_listening_when_you_leave_hertix)) {
                 MusicToggle(stringResource(R.string.ui_continue_in_background), prefs.background) { value -> change { it.copy(background = value) } }
                 Text(stringResource(R.string.ui_android_handles_interruptions_audio_focus_and_he), style = MaterialTheme.typography.bodySmall)

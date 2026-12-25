@@ -4,10 +4,13 @@ import android.icu.text.Transliterator
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,17 +51,23 @@ internal object LyricsRepository {
 
     private data class ProviderAnswer(val lyrics: String?, val failure: Throwable? = null)
 
-    suspend fun find(track: LocalTrack, forceLookup: Boolean = false): String? = withContext(Dispatchers.IO) {
+    /** [nativeScript] prefers words in their own script, which can be shown in any other; English letters cannot. */
+    suspend fun find(track: LocalTrack, forceLookup: Boolean = false, nativeScript: Boolean = false): String? = lookup(track, forceLookup, nativeScript, null)
+
+    /** The timed version after [current], or null when every catalog has the same one. */
+    suspend fun another(track: LocalTrack, current: String): String? = lookup(track, false, false, current)
+
+    private suspend fun lookup(track: LocalTrack, forceLookup: Boolean, nativeScript: Boolean, current: String?): String? = withContext(Dispatchers.IO) {
         val originalTitle = track.title.trim()
         val originalArtist = track.artist.trim()
         require(originalTitle.isNotEmpty()) { "Track title is needed to search for lyrics." }
         // A file that says it is instrumental must not be given the vocal version's words.
         if (SongQuery.isInstrumental(originalTitle)) return@withContext null
 
-        val key = listOf(track.sourceVideoUrl.orEmpty(), originalTitle, originalArtist, track.album, track.durationMs.toString())
+        val key = listOf(nativeScript.toString(), track.sourceVideoUrl.orEmpty(), originalTitle, originalArtist, track.album, track.durationMs.toString())
             .joinToString("\u001f").lowercase(Locale.ROOT)
         if (forceLookup) entries.remove(key)
-        else entries[key]?.takeIf { it.expiresAt > System.currentTimeMillis() }?.let { return@withContext it.lyrics }
+        else if (current == null) entries[key]?.takeIf { it.expiresAt > System.currentTimeMillis() }?.let { return@withContext it.lyrics }
 
         // Upload-style file names are reduced to the song's name before any provider sees them.
         val queries = SongQuery.candidates(originalTitle)
@@ -75,7 +84,10 @@ internal object LyricsRepository {
 
         // Start independent exact-video and catalog providers together. Results are
         // still considered in a stable order, preferring timed lyrics over plain text.
-        coroutineScope {
+        // The lookups live in their own scope: blocking requests cannot be interrupted, and a found
+        // answer must not wait for the slowest catalog to time out.
+        val lookups = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        run {
             suspend fun provider(block: suspend () -> String?): ProviderAnswer = try {
                 ProviderAnswer(block())
             } catch (cancelled: CancellationException) {
@@ -87,7 +99,7 @@ internal object LyricsRepository {
             val exactVideo = videoUrl.takeIf(String::isNotBlank)
             val jobs = mutableListOf<Pair<String, Deferred<ProviderAnswer>>>()
             fun launch(name: String, block: suspend () -> String?) {
-                jobs += name to async(Dispatchers.IO) { provider(block) }
+                jobs += name to lookups.async { provider(block) }
             }
 
             // Timing is only trustworthy from a copy as long as this file, so that is asked for first.
@@ -130,23 +142,55 @@ internal object LyricsRepository {
             }
             if (exactVideo != null) launch("YouTube captions") { YouTubeInnertubeLyrics.transcript(exactVideo) }
 
-            var plainFallback: String? = null
-            var providerFailure: Throwable? = null
             try {
-                for ((_, job) in jobs) {
-                    val answer = job.await()
-                    if (answer.failure != null) providerFailure = answer.failure
-                    val candidate = answer.lyrics?.takeIf(String::isNotBlank) ?: continue
-                    if (hasSyncedTiming(candidate)) return@coroutineScope cache(key, candidate)
-                    if (plainFallback == null) plainFallback = candidate
+                if (current != null) {
+                    val versions = mutableListOf<String>()
+                    lookups.async { provider { versionsOnLrcLib(queries.map { it.title }, artist, duration).joinToString("\u0000") } }.also { jobs.add(0, "versions" to it) }
+                    withTimeoutOrNull(12_000) {
+                        for ((_, job) in jobs) job.await().lyrics?.split('\u0000')?.filterTo(versions) { it.isNotBlank() && hasSyncedTiming(it) }
+                    }
+                    return@run LyricText.next(versions, current)
                 }
-                plainFallback?.let { return@coroutineScope cache(key, it) }
+                var plainFallback: String? = null
+                var latinFallback: String? = null
+                var providerFailure: Throwable? = null
+                suspend fun search(): String? {
+                    for ((_, job) in jobs) {
+                        val answer = job.await()
+                        if (answer.failure != null) providerFailure = answer.failure
+                        val candidate = answer.lyrics?.takeIf(String::isNotBlank) ?: continue
+                        if (!hasSyncedTiming(candidate)) { if (plainFallback == null) plainFallback = candidate; continue }
+                        if (!nativeScript || LyricScript.of(candidate) != null || LyricsLanguage.isEnglish(LyricText.plain(candidate))) return candidate
+                        latinFallback = candidate
+                        return null
+                    }
+                    return null
+                }
+                search()?.let { return@run cache(key, it) }
+                latinFallback?.let { latin ->
+                    // Give the other catalogs a moment to offer the song in its own script.
+                    val native = withTimeoutOrNull(4_000) {
+                        jobs.firstNotNullOfOrNull { (_, job) -> job.await().lyrics?.takeIf { hasSyncedTiming(it) && LyricScript.of(it) != null } }
+                    }
+                    return@run cache(key, native ?: latin)
+                }
+                plainFallback?.let { return@run cache(key, it) }
                 providerFailure?.let { throw IllegalStateException("Lyrics providers could not be reached. Try again later.", it) }
                 cache(key, null)
             } finally {
-                jobs.forEach { it.second.cancel() }
+                lookups.cancel()
             }
         }
+    }
+
+    /** Distinct timed uploads of this recording, closest in length first. */
+    private fun versionsOnLrcLib(titles: List<String>, artist: String, duration: Long?): List<String> {
+        if (duration == null) return emptyList()
+        val wanted = if (knownArtist(artist)) tokens(artist) else emptySet()
+        return titles.take(2).flatMap { title -> runCatching { searchRecords(linkedMapOf("q" to title)) }.getOrDefault(emptyList())
+            .filter { tokenScore(tokens(title), tokens(it.title)) >= .8 && kotlin.math.abs(it.durationSeconds - duration) <= 10 &&
+                (wanted.isEmpty() || wanted.intersect(tokens(it.artist)).isNotEmpty()) } }
+            .sortedBy { kotlin.math.abs(it.durationSeconds - duration) }.mapNotNull { it.syncedLyrics }.distinct().take(8)
     }
 
     private suspend fun findLrcLibLyrics(originalTitle: String, title: String, artist: String, duration: Long?, album: String): String? {
@@ -357,7 +401,7 @@ internal object LyricsRepository {
         return if (precision + recall == 0.0) 0.0 else 2.0 * precision * recall / (precision + recall)
     }
 
-    private fun hasSyncedTiming(lyrics: String) = SongQuery.progresses(parseLyrics(lyrics).map { it.timeMs })
+    private fun hasSyncedTiming(lyrics: String) = LyricText.isTimed(lyrics)
 
     private fun tokens(value: String): Set<String> = normalize(transliterateForSearch(value))
         .split(Regex("\\s+"))

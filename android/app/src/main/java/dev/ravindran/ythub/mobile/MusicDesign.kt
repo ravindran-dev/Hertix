@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -56,6 +57,15 @@ internal object MobileUi {
     val card = RoundedCornerShape(10.dp)
 }
 internal val PlayerCrimson = MobileUi.accent
+
+/** The in-app theme can differ from the phone's, so components follow the active colours instead. */
+internal val ColorScheme.isLight: Boolean get() = background.luminance() >= .5f
+/** Separators and outlines on glass: white on dark glass, ink on light glass where white disappears. */
+internal fun ColorScheme.glassLine(alpha: Float): Color = if (isLight) onSurface.copy(alpha = alpha * .8f) else Color.White.copy(alpha = alpha)
+/** Fill behind the selected tab or segment. */
+internal fun ColorScheme.glassSelection(darkAlpha: Float): Color = if (isLight) primary.copy(alpha = .13f) else Color.White.copy(alpha = darkAlpha)
+internal val ColorScheme.success: Color get() = if (isLight) Color(0xFF08784E) else Color(0xFF34D399)
+internal val ColorScheme.working: Color get() = if (isLight) Color(0xFF8F5300) else Color(0xFFFFBD66)
 internal fun musicTypography(): Typography {
     val family = FontFamily(Font(R.font.inter), Font(R.font.inter, FontWeight.Bold), Font(R.font.inter, FontWeight.Medium), Font(R.font.inter, FontWeight.SemiBold))
     val t = Typography()

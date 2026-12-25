@@ -15,7 +15,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -100,7 +100,7 @@ private val MusicShape = MobileUi.card
 }
 @Composable
 internal fun LibrarySourceToggle(onOnline: () -> Unit) {
-    GlassControlSurface(Modifier.width(130.dp).height(38.dp), shape = RoundedCornerShape(50), tintAlpha = .28f, flexible = false) {
+    GlassControlSurface(Modifier.width(114.dp).height(38.dp), shape = RoundedCornerShape(50), tintAlpha = .28f, flexible = false) {
         Row(Modifier.fillMaxSize().padding(3.dp)) {
             Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).background(MusicRed).semantics { selected = true }, contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.ui_offline), style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1)
@@ -120,7 +120,7 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
             val target = if (youtubeSelected) 0.dp else segment
             val position by animateDpAsState(target, spring(dampingRatio = .82f, stiffness = 480f), label = "Search source pill")
             Box(Modifier.offset(x = position).width(segment).fillMaxHeight().clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = .20f)).border(.5.dp, Color.White.copy(alpha = .10f), RoundedCornerShape(50)))
+                .background(MaterialTheme.colorScheme.glassSelection(.20f)).border(.5.dp, MaterialTheme.colorScheme.glassLine(.10f), RoundedCornerShape(50)))
             Row(Modifier.fillMaxSize()) {
                 listOf("YouTube" to onSelectYouTube, "Library" to onSelectLibrary).forEach { (label, action) ->
                     val selected = (label == "YouTube") == youtubeSelected
@@ -133,17 +133,25 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
     }
 }
 
+private data class LibraryRows(val base: List<LocalTrack>, val tracks: List<LocalTrack>)
+
+/** Keeps the latest results so returning from a song does not search again and lose the place. */
+private object LastYouTubeSearch { var query = ""; var results: List<YouTubeResult> = emptyList() }
+
+/** Scroll position of each library section, stored as section, first row and offset. */
+private val SectionScrollSaver = androidx.compose.runtime.saveable.listSaver<HashMap<String, LazyListState>, Any>(
+    save = { states -> states.flatMap { (key, state) -> listOf(key, state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset) } },
+    restore = { saved -> HashMap<String, LazyListState>().apply { saved.chunked(3).forEach { (key, row, offset) -> put(key as String, LazyListState(row as Int, offset as Int)) } } })
+
 @Composable internal fun MusicLibraryScreen(onDetailChanged: (Boolean) -> Unit = {}, onPhoneImportChanged: (Boolean) -> Unit = {}, onPlayer: () -> Unit, onDownload: (String) -> Unit, rootRequested: Boolean = false, onRootConsumed: () -> Unit = {}, requestedPlaylist: String? = null, onPlaylistConsumed: () -> Unit = {}, requestedCategory: String? = null, onCategoryConsumed: () -> Unit = {}, searchRequested: Boolean = false, youtubeSearchRequested: Boolean = false, onSearchChanged: (Boolean) -> Unit = {}, onOnline: () -> Unit = {}, onSearchConsumed: () -> Unit = {}, onYoutubeSearchConsumed: () -> Unit = {}, phoneMusicRequested: Boolean = false, onPhoneMusicConsumed: () -> Unit = {}) {
     val libraryFlow = remember { MusicRepository.state.map { it.copy(queue = emptyList(), queueIndex = 0, position = 0, repeat = 0, shuffle = false) }.distinctUntilChanged() }
     val state by libraryFlow.collectAsStateWithLifecycle(initialValue = remember { MusicRepository.state.value })
     val scanning by MusicRepository.scanning.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val listState = rememberLazyListState()
     val pageScroll = LocalPageScroll.current
     LaunchedEffect(Unit) { MusicRepository.restoreMissingArtwork() }
     val dock=LocalDockGlass.current
-    LaunchedEffect(listState,dock) {snapshotFlow {listState.isScrollInProgress}.collect {dock?.scrolling=it}}
     DisposableEffect(dock) {onDispose {dock?.scrolling=false}}
     val searchFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -153,7 +161,7 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
     val searchPrefs = remember(context) { context.getSharedPreferences("ythub-search-history", android.content.Context.MODE_PRIVATE) }
     var recentSearches by remember { mutableStateOf(searchPrefs.getString("queries", "").orEmpty().split('\n').filter { it.isNotBlank() }) }
     var youtubeMode by rememberSaveable { mutableStateOf(true) }
-    var youtubeResults by remember { mutableStateOf<List<YouTubeResult>>(emptyList()) }
+    var youtubeResults by remember { mutableStateOf(LastYouTubeSearch.results.takeIf { LastYouTubeSearch.query == query.trim() }.orEmpty()) }
     var youtubeError by remember { mutableStateOf("") }
     var youtubeLoading by remember { mutableStateOf(false) }
     var downloadingYouTube by remember { mutableStateOf<String?>(null) }
@@ -162,6 +170,12 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
     var source by rememberSaveable { mutableStateOf("All sources") }
     var group by rememberSaveable { mutableStateOf<String?>(null) }
     var playlistId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Every section keeps its own place, so closing the player or leaving a playlist returns to the same row.
+    val section = "$category:$playlistId:$group"
+    val listStates = rememberSaveable(saver = SectionScrollSaver) { HashMap<String, LazyListState>() }
+    var listEpoch by remember { mutableIntStateOf(0) }
+    val listState = remember(section, searching, listEpoch) { listStates.getOrPut(if (searching) "search" else section) { LazyListState() } }
+    LaunchedEffect(listState,dock) {snapshotFlow {listState.isScrollInProgress}.collect {dock?.scrolling=it}}
     var options by remember { mutableStateOf<LocalTrack?>(null) }
     var optionsIndex by remember { mutableIntStateOf(-1) }
     var selected by remember { mutableStateOf(setOf<String>()) }
@@ -191,22 +205,29 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
         if (rootRequested) {
             searching = false; query = ""; category = "Overview"; source = "All sources"
             group = null; playlistId = null; selected = emptySet()
-            listState.scrollToItem(0); keyboard?.hide(); focusManager.clearFocus(); onRootConsumed()
+            listStates.clear(); listEpoch++; keyboard?.hide(); focusManager.clearFocus(); onRootConsumed()
         }
     }
     LaunchedEffect(requestedPlaylist) { if (requestedPlaylist != null) { playlistId = requestedPlaylist; category = "Playlists"; searching = false; onPlaylistConsumed() } }
     LaunchedEffect(requestedCategory) { requestedCategory?.let { category = if (it == "Songs") "All Songs" else if (it == "Downloaded") "All Songs" else it; source = if (it == "Downloaded") "Downloaded" else "All sources"; playlistId = null; group = null; searching = false; onCategoryConsumed() } }
     LaunchedEffect(searchRequested) { if (searchRequested) { searching = true; youtubeMode = true; category = "All Songs"; source = "All sources"; playlistId = null; group = null; onSearchConsumed() } }
     LaunchedEffect(youtubeSearchRequested) { if (youtubeSearchRequested) { searching = true; youtubeMode = true; category = "All Songs"; source = "All sources"; playlistId = null; group = null; onYoutubeSearchConsumed() } }
-    var previousSection by rememberSaveable { mutableStateOf("$category:$playlistId:$group") }
-    LaunchedEffect(category, playlistId, group) { pageScroll?.reset(); val section = "$category:$playlistId:$group"; if (section != previousSection) { listState.scrollToItem(0); previousSection = section } }
-    LaunchedEffect(searching) { onSearchChanged(searching); if (searching) { listState.scrollToItem(0); withFrameNanos { }; searchFocus.requestFocus() } }
+    LaunchedEffect(section) { pageScroll?.reset() }
+    // Only a newly opened search takes focus. Coming back from a song leaves the results and keyboard alone.
+    var searchOpened by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(searching) {
+        onSearchChanged(searching)
+        val opening = searching && !searchOpened
+        searchOpened = searching
+        if (opening) { listState.scrollToItem(0); withFrameNanos { }; searchFocus.requestFocus() }
+    }
     LaunchedEffect(query, youtubeMode) {
         if (!youtubeMode || query.trim().length < 2) { youtubeResults = emptyList(); youtubeError = ""; youtubeLoading = false }
+        else if (LastYouTubeSearch.query == query.trim() && LastYouTubeSearch.results.isNotEmpty()) { youtubeResults = LastYouTubeSearch.results; youtubeError = ""; youtubeLoading = false }
         else {
             youtubeLoading = true
             youtubeError = ""
-            try { youtubeResults = searchYouTube(query.trim()) }
+            try { val asked = query.trim(); youtubeResults = searchYouTube(asked); LastYouTubeSearch.query = asked; LastYouTubeSearch.results = youtubeResults }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { youtubeResults = emptyList(); youtubeError = youtubeSearchErrorMessage(e.message) }
             finally { youtubeLoading = false }
@@ -227,6 +248,8 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
     }
     LaunchedEffect(devicePicker) { onPhoneImportChanged(devicePicker) }
     fun libraryBack() {
+        // The page being closed starts from the top next time; the page underneath keeps its place.
+        listStates.remove(if (searching) "search" else section)
         when { playlistId != null -> playlistId = null; group != null -> group = null; searching -> { searching = false; query = "" }; else -> category = "Overview" }
     }
     fun enqueueYouTubeAudio(result: YouTubeResult) {
@@ -256,24 +279,34 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
     val searchIndex = remember(state.tracks) { state.tracks.associate { track -> track.id to "${track.title} ${track.artist} ${track.album} ${track.filename}".lowercase() } }
     val normalizedQuery = remember(searchQuery) { searchQuery.lowercase() }
     val playlistIds = remember(playlist) { playlist?.tracks?.toSet() }
-    val base by produceState(emptyList<LocalTrack>(), state.tracks, state.favorites, state.history, source, category, playlistIds, group, searchQuery) {
-        if (searchQuery.isNotBlank()) kotlinx.coroutines.delay(120)
-        value = withContext(Dispatchers.Default) { (if (category in SmartPlaylists.names) SmartPlaylists.tracks(category, state) else state.tracks).filter { track ->
-        (source == "All sources" || (source == "Downloaded") == (track.downloadId != null)) &&
-        (category != "Favorites" || track.id in state.favorites) &&
-        (category != "Recently Played" || (state.history[track.id]?.lastPlayed ?: 0) > 0) &&
-        (playlistIds == null || track.id in playlistIds) &&
-        (group == null || when (category) { "Albums" -> MusicRules.albumGroupKey(track) == group || (group?.contains("\u001f") != true && track.album == group); "Artists" -> track.artist == group; "Folders" -> track.folder == group; else -> true }) &&
-        (normalizedQuery.isBlank() || searchIndex[track.id].orEmpty().contains(normalizedQuery))
-    } } }
-    val byId = remember(base) { base.associateBy { it.id } }
-    val sortedTracks = produceState(emptyList<LocalTrack>(), base, playlist, sort, category, state.history) { value = withContext(Dispatchers.Default) { if (playlist != null) playlist.tracks.mapNotNull { id -> byId[id] } else if (category in SmartPlaylists.names) base else when (if (category == "Recently Played") "Recently played" else if (category == "Recently Added") "Recently added" else sort) {
-        "Title" -> base.sortedBy { it.title.lowercase() }; "Artist" -> base.sortedBy { it.artist.lowercase() }
-        "Duration" -> base.sortedByDescending { it.durationMs }; "File size" -> base.sortedByDescending { it.bytes }
-        "Recently played" -> base.sortedByDescending { state.history[it.id]?.lastPlayed ?: 0 }; else -> base.sortedByDescending { it.added }
-    } } }
+    fun buildRows(): LibraryRows {
+        val base = (if (category in SmartPlaylists.names) SmartPlaylists.tracks(category, state) else state.tracks).filter { track ->
+            (source == "All sources" || (source == "Downloaded") == (track.downloadId != null)) &&
+            (category != "Favorites" || track.id in state.favorites) &&
+            (category != "Recently Played" || (state.history[track.id]?.lastPlayed ?: 0) > 0) &&
+            (playlistIds == null || track.id in playlistIds) &&
+            (group == null || when (category) { "Albums" -> MusicRules.albumGroupKey(track) == group || (group?.contains("\u001f") != true && track.album == group); "Artists" -> track.artist == group; "Folders" -> track.folder == group; else -> true }) &&
+            (normalizedQuery.isBlank() || searchIndex[track.id].orEmpty().contains(normalizedQuery))
+        }
+        val byId = base.associateBy { it.id }
+        val tracks = if (playlist != null) playlist.tracks.mapNotNull { id -> byId[id] } else if (category in SmartPlaylists.names) base
+            else when (if (category == "Recently Played") "Recently played" else if (category == "Recently Added") "Recently added" else sort) {
+                "Title" -> base.sortedBy { it.title.lowercase() }; "Artist" -> base.sortedBy { it.artist.lowercase() }
+                "Duration" -> base.sortedByDescending { it.durationMs }; "File size" -> base.sortedByDescending { it.bytes }
+                "Recently played" -> base.sortedByDescending { state.history[it.id]?.lastPlayed ?: 0 }; else -> base.sortedByDescending { it.added }
+            }
+        return LibraryRows(base, tracks)
+    }
+    // A section's first frame must already hold its rows: an empty first frame clamps the restored
+    // scroll position, which sent listeners back to the first song after closing the player.
+    val rows = remember(section) { mutableStateOf(buildRows()) }
+    LaunchedEffect(section, state.tracks, state.favorites, state.history, source, sort, playlist, searchQuery) {
+        if (searchQuery.isNotBlank()) delay(120)
+        rows.value = withContext(Dispatchers.Default) { buildRows() }
+    }
+    val base = rows.value.base
     // The lazy item count and occurrence keys must come from the same snapshot.
-    val tracks = sortedTracks.value
+    val tracks = rows.value.tracks
     val recentPlayed = remember(state.tracks, state.history) { state.tracks.filter { (state.history[it.id]?.lastPlayed ?: 0) > 0 }.sortedByDescending { state.history[it.id]?.lastPlayed }.take(12) }
     val recentAdded = remember(state.tracks) { state.tracks.sortedByDescending { it.added }.take(12) }
     val trackKeys = remember(tracks) { motionTrackKeys(tracks.map { it.id }) }

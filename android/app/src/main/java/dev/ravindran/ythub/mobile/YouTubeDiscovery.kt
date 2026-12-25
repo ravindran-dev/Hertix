@@ -32,16 +32,26 @@ internal suspend fun searchYouTube(query: String, type: String = "all"): List<Yo
         "all" -> null
         else -> error("Unsupported YouTube search type.")
     }
+    try {
+        parseYouTubeMusicResults(youTubeMusic("search", JSONObject().put("query", cleanQuery).apply { if (filter != null) put("params", filter) }), type)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        if (failure.message?.startsWith("YouTube Music") == true) throw failure
+        throw IllegalStateException("YouTube Music search failed. Check your connection and try again.", failure)
+    }
+}
+
+/** One WEB_REMIX request. Call it off the main thread. */
+internal fun youTubeMusic(endpoint: String, body: JSONObject, language: String = Locale.getDefault().language.ifBlank { "en" }): JSONObject {
     val version = "1.20250101.01.00"
     val locale = Locale.getDefault()
-    val language = locale.language.ifBlank { "en" }
     val region = locale.country.ifBlank { "IN" }
-    val payload = JSONObject().put("context", JSONObject()
+    val payload = body.put("context", JSONObject()
         .put("client", JSONObject().put("clientName", "WEB_REMIX").put("clientVersion", version).put("hl", language).put("gl", region))
         .put("user", JSONObject().put("lockedSafetyMode", false))
         .put("request", JSONObject().put("useSsl", true)))
-        .put("query", cleanQuery).apply { if (filter != null) put("params", filter) }
-    val connection = (URL("https://music.youtube.com/youtubei/v1/search?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+    val connection = (URL("https://music.youtube.com/youtubei/v1/$endpoint?prettyPrint=false").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 8_000
         readTimeout = 10_000
@@ -52,7 +62,7 @@ internal suspend fun searchYouTube(query: String, type: String = "all"): List<Yo
         setRequestProperty("Referer", "https://music.youtube.com/")
         setRequestProperty("X-YouTube-Client-Name", "67")
         setRequestProperty("X-YouTube-Client-Version", version)
-        setRequestProperty("Accept-Language", locale.toLanguageTag())
+        setRequestProperty("Accept-Language", if (language == locale.language) locale.toLanguageTag() else language)
         setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
     }
     try {
@@ -61,12 +71,7 @@ internal suspend fun searchYouTube(query: String, type: String = "all"): List<Yo
         val responseText = (if (status in 200..299) connection.inputStream else connection.errorStream)
             ?.bufferedReader()?.use { it.readText() }.orEmpty()
         if (status !in 200..299) error(if (status == 429) "YouTube Music search is temporarily busy. Try again shortly." else "YouTube Music search is temporarily unavailable ($status).")
-        parseYouTubeMusicResults(JSONObject(responseText), type)
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        if (failure.message?.startsWith("YouTube Music") == true) throw failure
-        throw IllegalStateException("YouTube Music search failed. Check your connection and try again.", failure)
+        return JSONObject(responseText)
     } finally {
         connection.disconnect()
     }
@@ -113,13 +118,13 @@ private fun parseYouTubeMusicResults(root: JSONObject, requestedType: String): L
     }
 }
 
-private fun rendererText(value: JSONObject): String {
+internal fun rendererText(value: JSONObject): String {
     value.optString("simpleText").takeIf(String::isNotBlank)?.let { return it }
     val runs = value.optJSONArray("runs") ?: return ""
     return (0 until runs.length()).joinToString("") { runs.optJSONObject(it)?.optString("text").orEmpty() }
 }
 
-private fun collectObjects(root: Any?, key: String, output: MutableList<JSONObject>) {
+internal fun collectObjects(root: Any?, key: String, output: MutableList<JSONObject>) {
     when (root) {
         is JSONObject -> {
             root.optJSONObject(key)?.let { output += it }
@@ -130,7 +135,7 @@ private fun collectObjects(root: Any?, key: String, output: MutableList<JSONObje
     }
 }
 
-private fun findString(root: Any?, key: String): String {
+internal fun findString(root: Any?, key: String): String {
     when (root) {
         is JSONObject -> {
             root.optString(key).takeIf { it.isNotBlank() && it != "null" }?.let { return it }

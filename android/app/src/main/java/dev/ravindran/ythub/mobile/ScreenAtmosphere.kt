@@ -68,39 +68,40 @@ internal fun ScreenAtmosphere(destination: String, layer: GraphicsLayer, frosted
     }
 }
 
-/** Quiet black surfaces keep content and album covers in the foreground. */
+/** Quiet near-black or near-white surfaces keep content and album covers in the foreground. */
 @Composable
 private fun ScenicAtmosphere() {
     val base = MaterialTheme.colorScheme.background
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(base, Color(0xFF080809), Color(0xFF050505)))).testTag("black-screen-background")) {
-        Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color.White.copy(alpha = .018f), Color.Transparent), radius = 1050f)))
+    val light = MaterialTheme.colorScheme.isLight
+    val fade = if (light) listOf(base, Color(0xFFF3F1F8), Color(0xFFEFECF6)) else listOf(base, Color(0xFF080809), Color(0xFF050505))
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(fade)).testTag("black-screen-background")) {
+        Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(if (light) MobileUi.violet.copy(alpha = .035f) else Color.White.copy(alpha = .018f), Color.Transparent), radius = 1050f)))
     }
 }
 
 @Composable
 internal fun ArtworkAtmosphere(track: LocalTrack?, modifier: Modifier = Modifier, strong: Boolean = false, hero: Boolean = false) {
     val base = MaterialTheme.colorScheme.background
-    val dark = base.luminance() < .5f
-    val accent by produceState(Color(0xFF481722), track?.artwork) {
+    val light = MaterialTheme.colorScheme.isLight
+    val sampled by produceState<Color?>(null, track?.artwork) {
         value = sampleArtworkAccent(track?.artwork.orEmpty())
     }
+    // Dark screens deepen the cover colour; light screens keep it, because a deepened one only looks like dirt on white.
+    val accent = if (light) sampled ?: MobileUi.violet
+        else sampled?.let { Color(it.red * .28f, it.green * .28f, it.blue * .28f) } ?: Color(0xFF31131A)
     Box(modifier) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(base, accent.copy(alpha = if (strong) .22f else .12f), base))))
         Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(accent.copy(alpha = if (strong) .12f else .06f), Color.Transparent), radius = 850f)))
     }
 }
 
-private suspend fun sampleArtworkAccent(path: String): Color = withContext(Dispatchers.IO) {
-    if (path.isBlank()) return@withContext Color(0xFF31131A)
+private suspend fun sampleArtworkAccent(path: String): Color? = withContext(Dispatchers.IO) {
+    if (path.isBlank()) return@withContext null
     val options = BitmapFactory.Options().apply { inSampleSize = 32; inPreferredConfig = android.graphics.Bitmap.Config.RGB_565 }
-    val bitmap = runCatching { BitmapFactory.decodeFile(path, options) }.getOrNull() ?: return@withContext Color(0xFF31131A)
+    val bitmap = runCatching { BitmapFactory.decodeFile(path, options) }.getOrNull() ?: return@withContext null
     try {
         val x = bitmap.width / 2
         val y = bitmap.height / 2
-        val pixel = bitmap.getPixel(x, y)
-        val r = android.graphics.Color.red(pixel) / 255f
-        val g = android.graphics.Color.green(pixel) / 255f
-        val b = android.graphics.Color.blue(pixel) / 255f
-        Color(r * .28f, g * .28f, b * .28f)
+        Color(bitmap.getPixel(x, y)).copy(alpha = 1f)
     } finally { bitmap.recycle() }
 }

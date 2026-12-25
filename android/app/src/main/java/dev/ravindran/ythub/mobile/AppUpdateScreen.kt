@@ -36,7 +36,7 @@ internal fun AppUpdateCheckerScreen() {
         checking = false
     }
     LaunchedEffect(Unit) { check() }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 12.dp, bottom = LocalMusicBottomPadding.current + 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         GlassControlSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), tintAlpha = .2f) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -85,16 +85,16 @@ internal fun AppUpdateAvailableDialog(release: YTHubRelease, onRemindLater: () -
                     Text(stringResource(R.string.ui_software_update), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text("Hertix ${release.versionName} is available to download.", Modifier.padding(top = 7.dp), style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
-                HorizontalDivider(Modifier.padding(top = 14.dp, bottom = 11.dp), color = Color.White.copy(alpha = .18f))
+                HorizontalDivider(Modifier.padding(top = 14.dp, bottom = 11.dp), color = MaterialTheme.colorScheme.glassLine(.18f))
                 Text(stringResource(R.string.ui_what_s_new), Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (hasNotes) Column(Modifier.fillMaxWidth().heightIn(max = minOf(height * .28f, 220.dp)).verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 10.dp)) {
                     Text(notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                 } else Box(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.TopStart) {
                     Text(notes, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                HorizontalDivider(color = Color.White.copy(alpha = .18f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.glassLine(.18f))
                 UpdateReleaseActions(release, showNotes = false)
-                HorizontalDivider(color = Color.White.copy(alpha = .14f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.glassLine(.14f))
                 TextButton(onClick = onRemindLater, modifier = Modifier.fillMaxWidth().height(44.dp), contentPadding = PaddingValues(0.dp)) {
                     Text(stringResource(R.string.ui_remind_me_later), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                 }
@@ -104,8 +104,14 @@ internal fun AppUpdateAvailableDialog(release: YTHubRelease, onRemindLater: () -
     }
 }
 
+/** Releases carry the notes of every version; stop at the one already installed. */
+internal fun notesSince(raw: String, installedCode: Int): String = raw.lineSequence().takeWhile { line ->
+    val version = Regex("^#*\\s*Hertix v?(\\d+)\\.(\\d+)\\.(\\d+)\\s*$").find(line.trim())?.groupValues ?: return@takeWhile true
+    version[1].toInt() * 1_000_000 + version[2].toInt() * 1_000 + version[3].toInt() > installedCode
+}.joinToString("\n")
+
 private fun readableReleaseNotes(raw: String, versionName: String): String {
-    val lines = raw.lineSequence()
+    val lines = notesSince(raw, BuildConfig.VERSION_CODE).lineSequence()
         .filterNot { it.contains("full changelog", ignoreCase = true) || it.trim().startsWith("https://github.com/", ignoreCase = true) }
         .map { line ->
             line.trim()
@@ -129,7 +135,6 @@ private fun UpdateReleaseActions(release: YTHubRelease, showNotes: Boolean = tru
     var message by remember { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (showNotes && release.notes.isNotBlank()) Text(release.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         if (downloading) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
         val action: () -> Unit = {
@@ -154,5 +159,7 @@ private fun UpdateReleaseActions(release: YTHubRelease, showNotes: Boolean = tru
         } else Button(enabled = !downloading, onClick = action, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
             Text(if (downloading) "Downloading…" else if (apk == null) "Download Now" else "Install Update")
         }
+        // Below the button, so long notes never push it out of reach.
+        if (showNotes && release.notes.isNotBlank()) Text(readableReleaseNotes(release.notes, release.versionName), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alert_updates">ஆப் புதுப்பிப்புகள்</string>
+    <string name="alert_updates_hint">புதிய Hertix பதிப்பு வரும்போது</string>
+    <string name="alert_releases">புதிய பாடல்கள்</string>
+    <string name="alert_releases_hint">நீங்கள் அதிகம் கேட்கும் கலைஞர்களின் புதிய YouTube Music வெளியீடுகள்; உடனே பதிவிறக்கலாம்</string>
+    <string name="alert_listening">நீங்கள் கேட்டவை</string>
+    <string name="alert_listening_hint">வாராந்திரச் சுருக்கம், மைல்கற்கள், சமீபத்தில் கேட்காத பாடல்கள்</string>
+    <string name="alert_downloads_hint">பதிவிறக்கம் முடிந்தால் அல்லது தோல்வியடைந்தால்</string>
+    <string name="alert_update_title">Hertix %1$s தயார்</string>
+    <string name="alert_update_text">புதியவற்றைப் பார்த்துப் புதுப்பிக்கத் தட்டவும்.</string>
+    <string name="alert_release_title">%1$s வழங்கும் புதிய பாடல்</string>
+    <string name="alert_download">பதிவிறக்கு</string>
+    <string name="alert_adding">புதிய வெளியீடு பதிவிறக்கத்தில் சேர்க்கப்படுகிறது…</string>
+    <string name="alert_week_title">இந்த வார இசை</string>
+    <string name="alert_week_text">%1$s, %2$s. அதிகம் கேட்டது: %3$s</string>
+    <string name="alert_week_before">முந்தைய வாரம்: %1$s</string>
+    <string name="alert_milestone_title">Hertix-இல் %1$d முறை கேட்டுள்ளீர்கள்</string>
+    <string name="alert_milestone_text">எந்தப் பாடல்கள் என்று பார்க்கத் தட்டவும்.</string>
+    <string name="alert_rediscover_title">சில நாட்களாகக் கேட்கவில்லை</string>
+    <string name="alert_rediscover_text">%1$s. கேட்கத் தட்டவும்.</string>
+    <string name="alert_download_failed">பதிவிறக்கம் தோல்வியடைந்தது</string>
+    <plurals name="alert_songs">
+        <item quantity="one">%d பாடல்</item>
+        <item quantity="other">%d பாடல்கள்</item>
+    </plurals>
+</resources>

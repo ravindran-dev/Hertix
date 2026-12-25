@@ -86,7 +86,7 @@ import java.util.Date
 import java.util.Locale
 
 private val Crimson = MobileUi.accent
-private val Success = Color(0xFF34D399)
+private val Success: Color @Composable get() = MaterialTheme.colorScheme.success
 private val PagePadding = MobileUi.page
 internal val LocalMusicBottomPadding = staticCompositionLocalOf { 112.dp }
 private val CardShape = MobileUi.card
@@ -116,6 +116,13 @@ class MainActivity : ComponentActivity() {
             MusicPlayback.voiceQuery.value = intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty(); intent.action = null
         }
         intent?.getStringExtra("shortcut")?.let { MusicPlayback.shortcut.value = it; intent.removeExtra("shortcut") }
+        intent?.getStringExtra("share_link")?.let { DownloadStore.share(it); intent.removeExtra("share_link") }
+        intent?.getStringExtra("download_link")?.let {
+            HertixAlerts.download.value = it; intent.removeExtra("download_link")
+            // Android leaves the notification in place when one of its buttons is used.
+            getSystemService(android.app.NotificationManager::class.java).cancel(intent.getIntExtra("alert_id", 0))
+        }
+        intent?.getStringExtra("play_track")?.let { HertixAlerts.playTrack.value = it; intent.removeExtra("play_track") }
         intent?.getStringExtra("play_download")?.let { MusicPlayback.downloadToPlay.value = it; intent.removeExtra("play_download") }
         if (intent?.action == Intent.ACTION_SEND) {
             val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
@@ -175,6 +182,11 @@ class MainActivity : ComponentActivity() {
     DisposableEffect(dark) {
         val bars = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         (context as? ComponentActivity)?.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+        (context as? ComponentActivity)?.let { activity ->
+            // Launching follows the in-app theme too, so a light app no longer opens from a black screen.
+            activity.window.setBackgroundDrawableResource(if (dark) R.color.hertix_window_dark else R.color.hertix_window_light)
+            if (Build.VERSION.SDK_INT >= 31) activity.splashScreen.setSplashScreenTheme(if (dark) R.style.AppTheme else R.style.AppTheme_Light)
+        }
         onDispose { }
     }
     val scheme = if (dark) darkColorScheme(primary = Crimson, onPrimary = Color.White, secondary = MobileUi.magenta, onSecondary = Color.White, secondaryContainer = Color(0xFF29153C), onSecondaryContainer = Color.White, background = MobileUi.background, surface = MobileUi.surface,
@@ -257,6 +269,7 @@ class MainActivity : ComponentActivity() {
             "playlists" -> { openLibrary(); requestedLibraryCategory = "Playlists" }
             "downloads" -> { detail = null; navigatingBack = false; page = "Downloads" }
             "player" -> openPlayer()
+            "updates" -> if (page != "App Updates") { detail = null; media = null; openSecondary("App Updates") }
             "analytics" -> if (page != "Analytics") { detail = null; media = null; openSecondary("Analytics") }
         }
         if (shortcut != null) MusicPlayback.shortcut.value = null
@@ -270,6 +283,25 @@ class MainActivity : ComponentActivity() {
         if (found.isEmpty()) { MusicRepository.message.value = "No songs match “$query”"; openLibrary() }
         else { MusicPlayback.play(found.take(500).map { it.id }); openPlayer() }
         MusicPlayback.voiceQuery.value = null
+    }
+    val releaseLink by HertixAlerts.download.collectAsStateWithLifecycle()
+    LaunchedEffect(releaseLink) {
+        val link = releaseLink ?: return@LaunchedEffect
+        detail = null; media = null; navigatingBack = false; page = "Downloads"
+        notice = context.getString(R.string.alert_adding)
+        try {
+            DownloadStore.awaitEngineAndStartQueue()
+            DownloadStore.enqueue(DownloadStore.analyze(link, "list=" in link), true, DownloadStore.prefs.value.audioQuality)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (failure: Exception) { error = failure.message ?: "Could not add this song to downloads" }
+        HertixAlerts.download.value = null
+    }
+    val rediscovered by HertixAlerts.playTrack.collectAsStateWithLifecycle()
+    LaunchedEffect(rediscovered, libraryReady) {
+        val id = rediscovered ?: return@LaunchedEffect
+        if (!libraryReady) return@LaunchedEffect
+        if (MusicRepository.state.value.tracks.any { it.id == id && it.available }) { MusicPlayback.play(listOf(id)); openPlayer() }
+        HertixAlerts.playTrack.value = null
     }
     LaunchedEffect(openPlayerRequest) { if (openPlayerRequest) { openPlayer(); MusicPlayback.openPlayer.value = false } }
     LaunchedEffect(playerError) { if (playerError != null) { error = playerError; MusicPlayback.error.value = null } }
@@ -291,7 +323,7 @@ class MainActivity : ComponentActivity() {
             } }.onSuccess { notice = "Cookies imported into private app storage" }.onFailure { error = it.message }
         }
     }
-    LaunchedEffect(shared) { if (shared.isNotBlank()) { url = shared; page = "Home"; media = null; DownloadStore.consumeShare() } }
+    LaunchedEffect(shared) { if (shared.isNotBlank()) { url = shared; page = "Explore"; detail = null; media = null; DownloadStore.consumeShare() } }
     fun act(action: () -> Unit) { runCatching(action).onFailure { error = it.message ?: "This action failed." } }
     fun startDownload() {
         val analyzed = media ?: return
@@ -653,7 +685,7 @@ class MainActivity : ComponentActivity() {
             val position by animateDpAsState(target, spring(dampingRatio = .82f, stiffness = 480f), label = "Download status pill")
             val capsule = RoundedCornerShape(50)
             Box(Modifier.offset(x = position).width(segment).fillMaxHeight().clip(capsule)
-                .background(Color.White.copy(alpha = .20f)).border(.5.dp, Color.White.copy(alpha = .11f), capsule))
+                .background(MaterialTheme.colorScheme.glassSelection(.20f)).border(.5.dp, MaterialTheme.colorScheme.glassLine(.11f), capsule))
             Row(Modifier.fillMaxSize()) {
                 options.forEachIndexed { index, option ->
                     Box(Modifier.weight(1f).fillMaxHeight().clip(capsule).clickable { onSelect(option) }, contentAlignment = Alignment.Center) {
@@ -696,7 +728,7 @@ class MainActivity : ComponentActivity() {
 @Composable private fun DownloadCard(item: DownloadItem, onDetail: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onCancel: () -> Unit, onPlay: (() -> Unit)? = null, onAdd: (() -> Unit)? = null, onDeleteLocal: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val statusColor = when { item.localCopyDeleted -> MaterialTheme.colorScheme.onSurfaceVariant; else -> when (item.state) { "Completed" -> Success; "Processing", "Exporting", "Zipping" -> Color(0xFFFFBD66); "Paused", "Interrupted" -> MaterialTheme.colorScheme.onSurfaceVariant; "Failed", "Cancelled" -> MaterialTheme.colorScheme.error; else -> Crimson } }
+    val statusColor = when { item.localCopyDeleted -> MaterialTheme.colorScheme.onSurfaceVariant; else -> when (item.state) { "Completed" -> Success; "Processing", "Exporting", "Zipping" -> MaterialTheme.colorScheme.working; "Paused", "Interrupted" -> MaterialTheme.colorScheme.onSurfaceVariant; "Failed", "Cancelled" -> MaterialTheme.colorScheme.error; else -> Crimson } }
     GlassControlSurface(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).glassTouch(onDetail), shape = RoundedCornerShape(22.dp), flexible = false, tintAlpha = .25f) {
         Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -875,7 +907,7 @@ class MainActivity : ComponentActivity() {
                 Text(item.line.ifBlank { if (item.state == "Completed") "Saved on this device" else item.state }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!item.terminal && item.eta > 0) Text("About ${durationLabel(item.eta)} remaining", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (item.media.playlist) {
-                    HorizontalDivider(color = Color.White.copy(alpha = .10f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.glassLine(.10f))
                     Text("${item.completedCount} of ${item.media.count.coerceAtLeast(item.completedCount)} tracks saved · ${item.failedCount} failed", style = MaterialTheme.typography.bodyMedium)
                 }
                 if (item.state !in listOf("Paused", "Interrupted") && !item.terminal) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -959,7 +991,15 @@ class MainActivity : ComponentActivity() {
         }
         SettingsGroup("APPEARANCE & NOTIFICATIONS") {
             SelectSetting("Theme", prefs.theme, listOf("Dark", "Light", "System")) { DownloadStore.savePrefs(prefs.copy(theme = it)) }
-            ToggleRow("Completion notifications", "Know when your media is ready", prefs.notifications) { DownloadStore.savePrefs(prefs.copy(notifications = it)) }
+            val allowNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+            fun save(on: Boolean, value: Preferences) {
+                DownloadStore.savePrefs(value)
+                if (on && Build.VERSION.SDK_INT >= 33) allowNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            ToggleRow("Completion notifications", stringResource(R.string.alert_downloads_hint), prefs.notifications) { save(it, prefs.copy(notifications = it)) }
+            ToggleRow(stringResource(R.string.alert_releases), stringResource(R.string.alert_releases_hint), prefs.alertReleases) { save(it, prefs.copy(alertReleases = it)) }
+            ToggleRow(stringResource(R.string.alert_listening), stringResource(R.string.alert_listening_hint), prefs.alertListening) { save(it, prefs.copy(alertListening = it)) }
+            ToggleRow(stringResource(R.string.alert_updates), stringResource(R.string.alert_updates_hint), prefs.alertUpdates) { save(it, prefs.copy(alertUpdates = it)) }
         }
         SettingsGroup("STORAGE") { ChoiceRow("Storage overview", "Media, ZIPs and temporary files", Icons.Default.Storage, onStorage) }
         SettingsGroup("MEDIA ENGINE") {
@@ -1108,7 +1148,7 @@ class MainActivity : ComponentActivity() {
         "DOWNLOADS" -> "Location, queue and automatic downloads"
         "FORMAT & QUALITY" -> "Audio and video preferences"
         "PLAYLISTS" -> "Ordering, archives and saved files"
-        "APPEARANCE & NOTIFICATIONS" -> "Theme and completion alerts"
+        "APPEARANCE & NOTIFICATIONS" -> "Theme, new songs, updates and alerts"
         "STORAGE" -> "Manage files and device space"
         else -> "Updates, network and diagnostics"
     }

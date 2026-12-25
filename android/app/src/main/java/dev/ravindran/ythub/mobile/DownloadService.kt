@@ -45,6 +45,14 @@ class DownloadService : Service() {
                 NotificationChannel("completed", "Download results", NotificationManager.IMPORTANCE_DEFAULT)))
         }
         private fun openIntent(context: Context): PendingIntent = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        fun notifyFailed(context: Context, item: DownloadItem) {
+            if (!DownloadStore.prefs.value.notifications || item.state != "Failed") return // Pausing or cancelling also ends here.
+            channels(context)
+            val open = PendingIntent.getActivity(context, item.id.hashCode(), Intent(context, MainActivity::class.java).setAction("hertix.alert.downloads").putExtra("shortcut", "downloads"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            runCatching { context.getSystemService(NotificationManager::class.java).notify(item.id.hashCode(), NotificationCompat.Builder(context, "completed")
+                .setSmallIcon(R.drawable.hertix_notification).setContentTitle(context.getString(R.string.alert_download_failed)).setContentText(item.media.title)
+                .setContentIntent(open).setAutoCancel(true).build()) }
+        }
         fun notifyFinished(context: Context, item: DownloadItem) {
             if (!DownloadStore.prefs.value.notifications || (item.audio && item.media.playlist && !MusicRepository.state.value.settings.notifyPlaylist)) return
             channels(context)

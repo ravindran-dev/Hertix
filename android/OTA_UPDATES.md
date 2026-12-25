@@ -10,6 +10,12 @@ Hertix checks the latest stable release in the existing `ravindran-dev/Hertix` r
 4. Also configure the public client settings `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. The release workflow fails before building if either is absent; without them, account and cloud-sync functionality is compiled out of the application configuration.
 5. Push a tag matching the version, such as `v1.0.21`. `.github/workflows/android-release.yml` builds and publishes a Hertix-named APK asset. The in-app checker reads the stable release API and selects the APK asset.
 
+## v1.0.29
+
+- New lyrics page, one lyrics language for every song, kept scroll positions and light theme fixes. Existing libraries and saved lyrics are kept.
+- `AlertsJob` runs about once a day: update check, new releases by the most played artists (artist names are sent to YouTube Music, as in search) and one listening note. The first run only records what already exists. No new permissions.
+- New runtime dependency: `com.google.mlkit:translate` (on-device translation; language models are downloaded on first use). The APK grows by about 15 MB.
+
 ## v1.0.28
 
 - Lyrics lookup cleans upload-style titles before querying providers, prefers same-length copies, and adds hold-to-sync. No data or permission changes.

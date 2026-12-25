@@ -96,6 +96,6 @@ internal fun AccountActionButton(
             if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .5f), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (forward) Icon(Icons.Outlined.ChevronRight, null, Modifier.size(19.dp), tint = Color.White.copy(alpha = .48f))
+        if (forward) Icon(Icons.Outlined.ChevronRight, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

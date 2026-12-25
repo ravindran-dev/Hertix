@@ -78,7 +78,8 @@ internal fun GlassMenuItem(text: @Composable () -> Unit, onClick: () -> Unit) {
 @Composable
 internal fun GlassWindowBlur() {
     val view = LocalView.current
-    DisposableEffect(view) {
+    val light = MaterialTheme.colorScheme.isLight
+    DisposableEffect(view, light) {
         var parent: android.view.ViewParent? = view.parent
         var provider: DialogWindowProvider? = null
         while (parent != null && provider == null) {
@@ -86,6 +87,11 @@ internal fun GlassWindowBlur() {
             parent = parent.parent
         }
         val window = provider?.window
+        // Sheets pick their system bar icons from the phone's theme, which can differ from the app's.
+        if (window != null) androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
         if (Build.VERSION.SDK_INT >= 31 && window != null) {
             window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
             window.attributes = window.attributes.apply { blurBehindRadius = 48 }

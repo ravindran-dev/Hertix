@@ -282,17 +282,18 @@ object MusicRepository {
     }
     suspend fun attachLyrics(id: String, uri: Uri) = withContext(Dispatchers.IO) {
         val text = context.contentResolver.openInputStream(uri)?.use { input ->
-            val bytes = input.readBytesWithLimit(1024 * 1024); String(bytes, Charsets.UTF_8)
+            LyricText.decode(input.readBytesWithLimit(1024 * 1024))
         } ?: error("Could not read lyrics")
-        update { it.copy(tracks = it.tracks.map { t -> if (t.id == id) t.copy(lyrics = text) else t }) }
+        saveLyrics(id, text, replace = true)
     }
-    fun saveLyrics(id: String, text: String) {
+    /** [replace] is for lyrics the listener chose. A new version has its own timing, so an old correction goes with the old words. */
+    fun saveLyrics(id: String, text: String, replace: Boolean = false) {
         if (text.isBlank()) return
-        val replacementIsSynced = parseLyrics(text).isNotEmpty()
-        update { it.copy(tracks = it.tracks.map { track ->
-            if (track.id == id && (track.lyrics.isBlank() || (replacementIsSynced && parseLyrics(track.lyrics).isEmpty()))) track.copy(lyrics = text)
-            else track
-        }) }
+        update { state ->
+            val current = state.tracks.firstOrNull { it.id == id }?.lyrics
+            if (current == null || current == text || !replace && !LyricText.improves(current, text)) state
+            else state.copy(tracks = state.tracks.map { if (it.id == id) it.copy(lyrics = text) else it }, lyricOffsets = state.lyricOffsets - id)
+        }
     }
     /** Reflects a saved tag edit; identity, history and playlist membership are unchanged. */
     internal fun tagsEdited(track: LocalTrack, edit: TagEdit) {

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alert_updates">App updates</string>
+    <string name="alert_updates_hint">When a new Hertix version is ready</string>
+    <string name="alert_releases">New songs</string>
+    <string name="alert_releases_hint">New YouTube Music releases by the artists you play most, ready to download</string>
+    <string name="alert_listening">Your listening</string>
+    <string name="alert_listening_hint">A weekly summary, play milestones and songs you have not played lately</string>
+    <string name="alert_downloads_hint">When a download finishes or fails</string>
+    <string name="alert_update_title">Hertix %1$s is ready</string>
+    <string name="alert_update_text">Tap to see what is new and update.</string>
+    <string name="alert_release_title">New from %1$s</string>
+    <string name="alert_download">Download</string>
+    <string name="alert_adding">Adding the new release to your downloads…</string>
+    <string name="alert_week_title">Your week in music</string>
+    <string name="alert_week_text">%1$s across %2$s. Most played: %3$s</string>
+    <string name="alert_week_before">The week before: %1$s</string>
+    <string name="alert_milestone_title">%1$d plays on Hertix</string>
+    <string name="alert_milestone_text">Tap to see the songs that got you there.</string>
+    <string name="alert_rediscover_title">Not played for a while</string>
+    <string name="alert_rediscover_text">%1$s. Tap to play it.</string>
+    <string name="alert_download_failed">Download failed</string>
+    <plurals name="alert_songs">
+        <item quantity="one">%d song</item>
+        <item quantity="other">%d songs</item>
+    </plurals>
+</resources>

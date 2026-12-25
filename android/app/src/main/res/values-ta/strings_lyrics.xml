@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lyrics_language">மொழி</string>
+    <string name="lyrics_show_in">வரிகளை இந்த எழுத்தில் காட்டு</string>
+    <string name="lyrics_translation">மொழிபெயர்ப்பு</string>
+    <string name="lyrics_original">அசல்</string>
+    <string name="lyrics_off">வேண்டாம்</string>
+    <string name="lyrics_every_song">நீங்கள் மாற்றும் வரை எல்லாப் பாடல்களுக்கும் பொருந்தும்.</string>
+    <string name="lyrics_translating">உங்கள் மொபைலில் மொழிபெயர்க்கிறது…</string>
+    <string name="lyrics_first_download">ஒரு மொழியை முதல்முறை பயன்படுத்தும்போது சுமார் 30 MB பதிவிறங்கும்.</string>
+    <string name="lyrics_translate_failed">மொழிபெயர்க்க முடியவில்லை. இணைப்பைச் சரிபார்த்து மீண்டும் முயலவும்.</string>
+    <string name="lyrics_nothing_to_translate">இந்த வரிகள் ஏற்கெனவே இந்த மொழியில் உள்ளன, அல்லது ஆங்கில எழுத்தில் இருப்பதால் மொழிபெயர்க்க முடியாது.</string>
+    <string name="lyrics_latin_only">இந்த வரிகள் ஆங்கில எழுத்தில் மட்டுமே உள்ளன. %1$s எழுத்துக்கு வேறு பதிப்பை முயலவும்.</string>
+    <string name="lyrics_no_other">வேறு பதிப்பு கிடைக்கவில்லை.</string>
+    <string name="lyrics_changed">வேறு பதிப்பைக் காட்டுகிறது.</string>
+    <string name="lyrics_searching_other">வேறு பதிப்பைத் தேடுகிறது…</string>
+    <string name="lyrics_timing">நேரம் %1$sவி</string>
+    <string name="lyrics_settings_summary">எல்லாப் பாடல்களுக்கும் எழுத்தும் மொழிபெயர்ப்பும்</string>
+    <string name="lyrics_timing_button">நேரம்</string>
+    <string name="lyrics_untimed">இந்த வரிகளுக்கு நேரக் குறிப்பு இல்லை; பாடலுடன் சேர்ந்து நகராது.</string>
+</resources>

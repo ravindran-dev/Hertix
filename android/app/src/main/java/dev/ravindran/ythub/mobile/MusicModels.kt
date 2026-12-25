@@ -22,7 +22,9 @@ data class PlayerPreferences(
     val skipForward: Int = 10, val skipBackward: Int = 10, val libraryLayout: String = "Grid", val songsLayout: String = "Compact",
     val equalizer: Boolean = false, val preset: String = "Flat", val bands: List<Int> = emptyList(), val bass: Int = 0,
     val crossfadeSeconds: Int = 0, val skipSilence: Boolean = false, val replayGain: Boolean = false,
-    val eqPresets: Map<String, List<Int>> = emptyMap(), val clipboardLinks: Boolean = false
+    val eqPresets: Map<String, List<Int>> = emptyMap(), val clipboardLinks: Boolean = false,
+    /** One lyrics choice for every song; see [LyricsLanguage]. */
+    val lyricsWriting: String = LyricsLanguage.TANGLISH, val lyricsTranslation: String = LyricsLanguage.OFF
 )
 data class MusicState(
     val version: Int = 2, val tracks: List<LocalTrack> = emptyList(), val playlists: List<LocalPlaylist> = emptyList(),

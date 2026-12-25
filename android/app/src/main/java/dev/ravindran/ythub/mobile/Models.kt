@@ -9,7 +9,8 @@ data class Preferences(
     val autoZip: Boolean = false, val keepFolder: Boolean = true, val notifications: Boolean = true,
     val folderUri: String = "", val folderName: String = "Downloads / Hertix", val retries: Int = 3,
     val proxy: String = "", val cookiesPath: String = "", val onboardingDone: Boolean = false,
-    val wifiOnly: Boolean = false
+    val wifiOnly: Boolean = false,
+    val alertUpdates: Boolean = true, val alertReleases: Boolean = true, val alertListening: Boolean = true
 )
 /** One official engine check per day, including recovery from a rolled-back system clock. */
 internal fun engineUpdateDue(now: Long, checked: Long): Boolean = checked <= 0L || checked > now || now - checked >= 24L * 60 * 60 * 1000

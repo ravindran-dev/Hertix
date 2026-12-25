@@ -31,6 +31,8 @@ internal object MusicPersistence {
             skipForward = state.settings.skipForward.coerceIn(5, 60), skipBackward = state.settings.skipBackward.coerceIn(5, 60),
             libraryLayout = state.settings.libraryLayout.takeIf { it in listOf("Grid", "Compact") } ?: "Grid",
             songsLayout = state.settings.songsLayout.takeIf { it in listOf("Grid", "Compact") } ?: "Compact",
+            lyricsWriting = LyricsLanguage.validWriting(state.settings.lyricsWriting),
+            lyricsTranslation = LyricsLanguage.validTranslation(state.settings.lyricsTranslation),
             crossfadeSeconds = CrossfadeRules.clampSeconds(state.settings.crossfadeSeconds))
         return state.copy(version = 2, tracks = state.tracks.distinctBy { it.id }.map { track ->
             track.copy(sourceVideoUrl = track.sourceVideoUrl.orEmpty())

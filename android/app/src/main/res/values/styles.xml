@@ -8,4 +8,11 @@
         <item name="android:windowBackground">#09090D</item>
     </style>
     <style name="AppTheme" parent="AppTheme.Base" />
+    <style name="AppTheme.Light.Base" parent="AppTheme.Base">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">@color/hertix_window_light</item>
+        <item name="android:navigationBarColor">@color/hertix_window_light</item>
+        <item name="android:windowBackground">@color/hertix_window_light</item>
+    </style>
+    <style name="AppTheme.Light" parent="AppTheme.Light.Base" />
 </resources>

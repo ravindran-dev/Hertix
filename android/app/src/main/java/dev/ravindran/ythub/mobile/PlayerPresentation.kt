@@ -22,10 +22,11 @@ import androidx.compose.ui.unit.sp
 @Composable internal fun WaveformProgress(trackId: String, value: Float, onValueChange: (Float) -> Unit, onValueChangeFinished: () -> Unit, valueRange: ClosedFloatingPointRange<Float>, enabled: Boolean, description: String, modifier: Modifier = Modifier) {
     val bars = remember(trackId) { val random = kotlin.random.Random(trackId.hashCode()); List(64) { .2f + random.nextFloat() * .8f } }
     val fraction = ((value - valueRange.start) / (valueRange.endInclusive - valueRange.start).coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val remaining = if (MaterialTheme.colorScheme.isLight) Color(0xFFB4B2BE) else Color(0xFF55565B)
     Box(modifier.height(48.dp)) {
         Canvas(Modifier.fillMaxWidth().height(28.dp).offset(y = (-4).dp)) {
             val step = size.width / bars.size
-            bars.forEachIndexed { i, height -> drawLine(if (i.toFloat() / bars.size <= fraction) MobileUi.accent else Color(0xFF55565B), Offset(step * (i + .5f), size.height), Offset(step * (i + .5f), size.height * (1f - height)), 1.dp.toPx(), StrokeCap.Round) }
+            bars.forEachIndexed { i, height -> drawLine(if (i.toFloat() / bars.size <= fraction) MobileUi.accent else remaining, Offset(step * (i + .5f), size.height), Offset(step * (i + .5f), size.height * (1f - height)), 1.dp.toPx(), StrokeCap.Round) }
         }
         GlassPlayerSlider(value, onValueChange, valueRange, description, Modifier.fillMaxWidth(), enabled, onValueChangeFinished)
     }
