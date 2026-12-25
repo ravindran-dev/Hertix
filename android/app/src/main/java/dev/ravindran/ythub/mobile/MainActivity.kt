@@ -205,12 +205,12 @@ class MainActivity : ComponentActivity() {
     var requestedPlaylist by remember { mutableStateOf<String?>(null) }
     var navigatingBack by remember { mutableStateOf(false) }
     var playerOrigin by rememberSaveable { mutableStateOf("Library") }
-    var settingsOrigin by rememberSaveable { mutableStateOf("Settings") }
-    var secondaryOrigin by rememberSaveable { mutableStateOf("Settings") }
+    var backPath by rememberSaveable { mutableStateOf(emptyList<String>()) }
     fun openPlayer() { navigatingBack = false; if (page != "Player") playerOrigin = if (page == "Library" && librarySearchActive) "Search" else page; page = "Player" }
     fun closePlayer() { navigatingBack = true; page = if (playerOrigin == "Search") "Library" else playerOrigin }
-    fun openSecondary(destination: String) { navigatingBack = false; secondaryOrigin = page; page = destination }
-    fun openPlayerSettings() { navigatingBack = false; settingsOrigin = page; page = "Player Settings" }
+    fun openSecondary(destination: String) { navigatingBack = false; backPath = openedFrom(backPath, page, destination); page = destination }
+    fun closeSecondary() { navigatingBack = true; page = backPath.lastOrNull() ?: "Home"; backPath = backPath.dropLast(1) }
+    fun openPlayerSettings() = openSecondary("Player Settings")
     var detail by rememberSaveable { mutableStateOf<String?>(null) }
     var media by remember { mutableStateOf<MediaInfo?>(null) }
     var saveDownloadedPlaylist by rememberSaveable { mutableStateOf(true) }
@@ -336,7 +336,7 @@ class MainActivity : ComponentActivity() {
     val pageScroll = remember(page, detail, media?.url) { PageScrollState() }
     BackHandler(enabled = detail != null || media != null || page != "Home") {
         navigatingBack = true
-        if (detail != null) detail = null else if (media != null) media = null else page = when (page) { "Player Settings" -> settingsOrigin; "Player" -> if (playerOrigin == "Search") "Library" else playerOrigin; "Storage", "History", "Logs", "Account", "About", "App Updates", "Analytics" -> secondaryOrigin; "Cloud Library" -> secondaryOrigin; "Downloads", "Library", "Explore", "Settings" -> "Home"; else -> "Settings" }
+        if (detail != null) detail = null else if (media != null) media = null else when (page) { "Player" -> closePlayer(); "Downloads", "Library", "Explore" -> { page = "Home" }; else -> closeSecondary() }
     }
     MaterialTheme(colorScheme = scheme, typography = musicTypography()) {
         CompositionLocalProvider(LocalPageScroll provides pageScroll, LocalDockGlass provides dockBackdrop, LocalAccountAction provides {if(page!="Account")openSecondary("Account")}, LocalAtmosphereLayer provides atmosphereLayer, LocalPlayerPullOffset provides playerPullOffset, LocalGlassScene provides GlassScene(screenBackdrop, contentOrigin), LocalPopoverGlassBackdrop provides if(popoverOpen) popoverBackdrop else null, LocalGlassPopoverHost provides popoverHost) {
@@ -363,7 +363,7 @@ class MainActivity : ComponentActivity() {
                 }, topBar = {
                     if ((page == "Player" || page == "Library" && libraryDetailActive) && detail == null && media == null) Spacer(Modifier.statusBarsPadding()) else Row(Modifier.fillMaxWidth().statusBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = PagePadding, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (media != null || detail != null || page !in listOf("Home", "Downloads", "Player", "Library", "Explore", "Account", "Settings")) {
-                            GlassControlSurface(Modifier.size(48.dp), dark) { GlassIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Go back", { navigatingBack = true; if (detail != null) detail = null else if (media != null) media = null else page = if (page == "Player Settings") settingsOrigin else secondaryOrigin }) }
+                            GlassControlSurface(Modifier.size(48.dp), dark) { GlassIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Go back", { navigatingBack = true; if (detail != null) detail = null else if (media != null) media = null else closeSecondary() }) }
                             Spacer(Modifier.width(12.dp))
                             ScrollingHeaderTitle(if (detail != null) "Download details" else if (media != null) if (media!!.playlist) "Playlist details" else "Media details" else if(page=="Cloud Library") "Online library" else if(page=="Analytics") stringResource(R.string.stats_title) else page, Modifier.weight(1f))
                             if (media != null || detail != null) {
@@ -390,9 +390,7 @@ class MainActivity : ComponentActivity() {
                             ScrollingHeaderTitle(if (page == "Home") "HERTIX" else if (page == "Library" && librarySearchActive) "Search" else page, Modifier.weight(1f), brand = page == "Home")
                             if (page == "Library" && !libraryDetailActive && !librarySearchActive && !librarySearch) {
                                 LibrarySourceToggle {
-                                    navigatingBack = false
-                                    secondaryOrigin = "Library"
-                                    page = if (CloudAccount.state.value.userId == null) "Account" else "Cloud Library"
+                                    openSecondary(if (CloudAccount.state.value.userId == null) "Account" else "Cloud Library")
                                 }
                                 Spacer(Modifier.width(8.dp))
                             }
@@ -464,7 +462,7 @@ class MainActivity : ComponentActivity() {
                                 onPlay = { MusicPlayback.downloadToPlay.value = it }, onAdd = { id -> scope.launch {
                                     runCatching { MusicRepository.downloadedTracks(id) }.onSuccess { notice = if (it.isEmpty()) "No accessible audio files found" else "Added to your music library" }.onFailure { error = it.message }
                                 } })
-                            "Library" -> MusicLibraryScreen(onDetailChanged = { libraryDetailActive = it }, onPhoneImportChanged = { phoneImportActive = it }, onPlayer = { openPlayer() }, onDownload = { navigatingBack = false; detail = it }, rootRequested = libraryRootRequested, onRootConsumed = { libraryRootRequested = false }, requestedPlaylist = requestedPlaylist, onPlaylistConsumed = { requestedPlaylist = null }, requestedCategory = requestedLibraryCategory, onCategoryConsumed = { requestedLibraryCategory = null }, onOnline = { secondaryOrigin = "Library"; page = if(CloudAccount.state.value.userId==null) "Account" else "Cloud Library" }, onSearchChanged = { librarySearchActive = it }, searchRequested = librarySearch, youtubeSearchRequested = youtubeSearchRequested, onSearchConsumed = { librarySearch = false }, onYoutubeSearchConsumed = { youtubeSearchRequested = false }, phoneMusicRequested = phoneMusicRequested, onPhoneMusicConsumed = { phoneMusicRequested = false })
+                            "Library" -> MusicLibraryScreen(onDetailChanged = { libraryDetailActive = it }, onPhoneImportChanged = { phoneImportActive = it }, onPlayer = { openPlayer() }, onDownload = { navigatingBack = false; detail = it }, rootRequested = libraryRootRequested, onRootConsumed = { libraryRootRequested = false }, requestedPlaylist = requestedPlaylist, onPlaylistConsumed = { requestedPlaylist = null }, requestedCategory = requestedLibraryCategory, onCategoryConsumed = { requestedLibraryCategory = null }, onOnline = { openSecondary(if(CloudAccount.state.value.userId==null) "Account" else "Cloud Library") }, onSearchChanged = { librarySearchActive = it }, searchRequested = librarySearch, youtubeSearchRequested = youtubeSearchRequested, onSearchConsumed = { librarySearch = false }, onYoutubeSearchConsumed = { youtubeSearchRequested = false }, phoneMusicRequested = phoneMusicRequested, onPhoneMusicConsumed = { phoneMusicRequested = false })
                             "Player" -> {
                                 val playerPopupProgress by transition.animateFloat(
                                     transitionSpec = { spring(dampingRatio = .9f, stiffness = 700f, visibilityThreshold = .002f) },
@@ -473,7 +471,7 @@ class MainActivity : ComponentActivity() {
                                 NowPlayingScreen(onLibrary = ::openLibrary, onSettings = { openPlayerSettings() }, onDownload = { navigatingBack = false; detail = it }, onMinimize = ::closePlayer, onPhoneMusic = ::openPhoneMusic, source = playerOrigin, motionProgress = playerPopupProgress)
                             }
                             "Player Settings" -> PlayerSettingsScreen(onStorage = { openSecondary("Storage") })
-                            "Account" -> AccountScreen(onCloudLibrary = { secondaryOrigin = "Account"; page = "Cloud Library" }, onSettings = { openSecondary("Settings") }, onPlayerSettings = { openPlayerSettings() }, onDownloads = { page = "Downloads" }, onAbout = { openSecondary("About") })
+                            "Account" -> AccountScreen(onCloudLibrary = { openSecondary("Cloud Library") }, onSettings = { openSecondary("Settings") }, onPlayerSettings = { openPlayerSettings() }, onDownloads = { page = "Downloads" }, onAbout = { openSecondary("About") })
                             "Cloud Library" -> CloudLibraryScreen()
                             "Analytics" -> AnalyticsScreen()
                             "History" -> HistoryScreen(jobs, { detail = it }, { page = "Home" })
@@ -499,7 +497,7 @@ class MainActivity : ComponentActivity() {
                             "Storage" -> StorageScreen(jobs, preferences, onFolder = { folderPicker.launch(null) }, onClear = { scope.launch { runCatching { withContext(Dispatchers.IO) { DownloadStore.clearTemporary() } }.onSuccess { notice = "Cleared ${bytesLabel(it)} of temporary files" }.onFailure { error = it.message } } })
                             "Logs" -> LogScreen(jobs)
                             "App Updates" -> AppUpdateCheckerScreen()
-                            "About" -> AboutScreen(onDiagnostics = { openSecondary("Logs") }, onUpdates = { openSecondary("App Updates") }, onBack = { navigatingBack = true; page = secondaryOrigin })
+                            "About" -> AboutScreen(onDiagnostics = { openSecondary("Logs") }, onUpdates = { openSecondary("App Updates") }, onBack = { closeSecondary() })
                         }
                         }
                     }
