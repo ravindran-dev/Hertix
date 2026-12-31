@@ -162,8 +162,95 @@ object DownloadStore {
         if (synchronized(lock) { active.isEmpty() && !preparingQueue }) refreshEngineIfDue()
         val request = request(url, prefs.value).addOption("--dump-single-json").addOption("--skip-download")
         if (playlist) request.addOption("--flat-playlist") else request.addOption("--no-playlist")
-        val result = engineMutex.withLock { YoutubeDL.getInstance().execute(request, "analysis-${UUID.randomUUID()}") }
+        val result = YoutubeDL.getInstance().execute(request, "analysis-${UUID.randomUUID()}")
         parseMedia(JSONObject(result.out.trim()), url)
+    }
+
+    /** Resolves a direct video+audio stream URL for in-app preview playback before downloading. */
+    internal suspend fun resolvePreviewStream(raw: String): PreviewStreamInfo = withContext(Dispatchers.IO) {
+        val url = validYouTubeUrl(raw)
+        initializeEngine()
+        check(ready) { _engine.value }
+        val request = request(url, prefs.value)
+            .addOption("--dump-single-json")
+            .addOption("--skip-download")
+            .addOption("--no-playlist")
+            .addOption("-f", "best[ext=mp4][acodec!=none][vcodec!=none]/best[acodec!=none][vcodec!=none]/bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/best")
+        val result = YoutubeDL.getInstance().execute(request, "preview-${UUID.randomUUID()}")
+        val json = JSONObject(result.out.trim())
+        val requested = json.optJSONArray("requested_formats")
+        var videoUrl = ""
+        var audioUrl = ""
+        var width = json.optInt("width", 0)
+        var height = json.optInt("height", 0)
+        val headers = linkedMapOf<String, String>()
+        fun collectHeaders(obj: JSONObject?) {
+            val h = obj?.optJSONObject("http_headers") ?: return
+            val keys = h.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = h.optString(key)
+                if (value.isNotBlank()) headers[key] = value
+            }
+        }
+        val directUrl = json.optString("url").takeIf { it.startsWith("http") }.orEmpty()
+        if (directUrl.isNotBlank() && requested == null) {
+            videoUrl = directUrl
+            collectHeaders(json)
+        } else if (requested != null && requested.length() > 0) {
+            for (i in 0 until requested.length()) {
+                val fmt = requested.optJSONObject(i) ?: continue
+                val fmtUrl = fmt.optString("url").takeIf { it.startsWith("http") } ?: continue
+                val vcodec = fmt.optString("vcodec", "none")
+                val acodec = fmt.optString("acodec", "none")
+                if (videoUrl.isBlank() && vcodec != "none") {
+                    videoUrl = fmtUrl
+                    if (width <= 0) width = fmt.optInt("width", 0)
+                    if (height <= 0) height = fmt.optInt("height", 0)
+                    collectHeaders(fmt)
+                } else if (audioUrl.isBlank() && acodec != "none") {
+                    audioUrl = fmtUrl
+                    if (headers.isEmpty()) collectHeaders(fmt)
+                }
+            }
+        }
+        if (videoUrl.isBlank()) {
+            val formats = json.optJSONArray("formats")
+            if (formats != null) {
+                val muxed = (0 until formats.length()).mapNotNull { formats.optJSONObject(it) }
+                    .filter { fmt ->
+                        fmt.optString("url").startsWith("http") &&
+                            fmt.optString("vcodec", "none") != "none" &&
+                            fmt.optString("acodec", "none") != "none"
+                    }
+                    .sortedByDescending { it.optInt("height", 0) }
+                val chosen = muxed.firstOrNull { it.optString("ext") == "mp4" && it.optInt("height", 0) <= 720 }
+                    ?: muxed.firstOrNull()
+                if (chosen != null) {
+                    videoUrl = chosen.optString("url")
+                    width = chosen.optInt("width", width)
+                    height = chosen.optInt("height", height)
+                    collectHeaders(chosen)
+                }
+            }
+        }
+        check(videoUrl.isNotBlank()) { "Preview stream is unavailable for this video. You can open it on YouTube or download directly." }
+        val thumbs = json.optJSONArray("thumbnails")
+        val thumb = json.optString("thumbnail").ifBlank {
+            thumbs?.optJSONObject((thumbs.length() - 1).coerceAtLeast(0))?.optString("url").orEmpty()
+        }
+        PreviewStreamInfo(
+            videoUrl = videoUrl,
+            audioUrl = audioUrl,
+            title = json.optString("title"),
+            channel = json.optString("uploader").ifBlank { json.optString("channel") },
+            thumbnail = highResYouTubeThumb(thumb, 720),
+            durationSeconds = json.optLong("duration", 0),
+            views = json.optLong("view_count", 0),
+            width = width,
+            height = height,
+            headers = headers
+        )
     }
     private fun parseMedia(json: JSONObject, source: String): MediaInfo {
         val entries = json.optJSONArray("entries")
@@ -181,12 +268,56 @@ object DownloadStore {
             json.optLong("duration", 0), json.optLong("view_count", 0), json.optString("upload_date"), entries != null, children, heights,
             if (entries != null) json.optInt("playlist_count", children.size).coerceAtLeast(children.size) else 1)
     }
+    fun latestForUrl(url: String): DownloadItem? {
+        val key = normalizeYouTubeKey(url)
+        return _items.value.firstOrNull { normalizeYouTubeKey(it.media.url) == key }
+    }
+    fun activeForUrl(url: String): DownloadItem? {
+        val key = normalizeYouTubeKey(url)
+        return _items.value.firstOrNull { !it.terminal && normalizeYouTubeKey(it.media.url) == key }
+    }
+    suspend fun enqueueWhenReady(media: MediaInfo, audio: Boolean, quality: String, createLibraryPlaylist: Boolean? = null, libraryPlaylistName: String? = null): String {
+        initializeEngine()
+        return enqueue(media, audio, quality, createLibraryPlaylist, libraryPlaylistName)
+    }
+    fun enqueueMultiple(medias: List<MediaInfo>, audio: Boolean, quality: String): List<String> {
+        require(medias.isNotEmpty()) { "Select at least one track to download." }
+        check(ready) { _engine.value }
+        val ids = mutableListOf<String>()
+        synchronized(lock) {
+            val pendingCount = _items.value.count { !it.terminal }
+            val available = (100 - pendingCount).coerceAtLeast(0)
+            require(available > 0) { "Queue is full. Complete or remove an existing task first." }
+            val newItems = mutableListOf<DownloadItem>()
+            for (media in medias) {
+                val existing = _items.value.firstOrNull { !it.terminal && normalizeYouTubeKey(it.media.url) == normalizeYouTubeKey(media.url) }
+                if (existing != null) { ids += existing.id; continue }
+                if (newItems.size >= available) break
+                val id = UUID.randomUUID().toString()
+                newItems += DownloadItem(id, media, audio, quality, state = if (prefs.value.autoStart) "Queued" else "Paused", options = prefs.value)
+                ids += id
+            }
+            if (newItems.isNotEmpty()) {
+                _items.value = newItems.reversed() + _items.value
+                persist()
+            }
+        }
+        ensureService()
+        scheduleRecoveryIfNeeded()
+        return ids
+    }
     fun enqueue(media: MediaInfo, audio: Boolean, quality: String, createLibraryPlaylist: Boolean? = null, libraryPlaylistName: String? = null): String {
         require(createLibraryPlaylist != true || (audio && media.playlist && !libraryPlaylistName.isNullOrBlank())) { "Enter a name for the audio playlist" }
         check(ready) { _engine.value }
+        val key = normalizeYouTubeKey(media.url)
         val id = UUID.randomUUID().toString()
         val item = DownloadItem(id, media, audio, quality, state = if (prefs.value.autoStart) "Queued" else "Paused", options = prefs.value, createLibraryPlaylist = createLibraryPlaylist, libraryPlaylistName = libraryPlaylistName?.trim())
         synchronized(lock) {
+            val existing = _items.value.firstOrNull { !it.terminal && normalizeYouTubeKey(it.media.url) == key && it.audio == audio }
+            if (existing != null) {
+                ensureService()
+                return existing.id
+            }
             require(_items.value.count { !it.terminal } < 100) { "Queue is full. Complete or remove an existing task first." }
             _items.value = listOf(item) + _items.value
             persist()

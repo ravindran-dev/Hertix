@@ -213,6 +213,8 @@ class MainActivity : ComponentActivity() {
     fun openPlayerSettings() = openSecondary("Player Settings")
     var detail by rememberSaveable { mutableStateOf<String?>(null) }
     var media by remember { mutableStateOf<MediaInfo?>(null) }
+    var previewYouTubeVideo by remember { mutableStateOf<YouTubeResult?>(null) }
+    var previewYouTubePlaylist by remember { mutableStateOf<YouTubeResult?>(null) }
     var saveDownloadedPlaylist by rememberSaveable { mutableStateOf(true) }
     var downloadedPlaylistName by rememberSaveable { mutableStateOf("") }
     var phoneMusicRequested by remember { mutableStateOf(false) }
@@ -333,10 +335,18 @@ class MainActivity : ComponentActivity() {
             media = null; page = "Downloads"; notice = if (preferences.autoStart) "Added to your download queue" else "Added paused · tap resume to start"
         }
     }
-    val pageScroll = remember(page, detail, media?.url) { PageScrollState() }
-    BackHandler(enabled = detail != null || media != null || page != "Home") {
+    val pageScroll = remember(page, detail, media?.url, previewYouTubeVideo?.id, previewYouTubePlaylist?.id) { PageScrollState() }
+    BackHandler(enabled = previewYouTubeVideo != null || previewYouTubePlaylist != null || detail != null || media != null || page != "Home") {
         navigatingBack = true
-        if (detail != null) detail = null else if (media != null) media = null else when (page) { "Player" -> closePlayer(); "Downloads", "Library", "Explore" -> { page = "Home" }; else -> closeSecondary() }
+        when {
+            previewYouTubeVideo != null -> previewYouTubeVideo = null
+            previewYouTubePlaylist != null -> previewYouTubePlaylist = null
+            detail != null -> detail = null
+            media != null -> media = null
+            page == "Player" -> closePlayer()
+            page in listOf("Downloads", "Library", "Explore") -> page = "Home"
+            else -> closeSecondary()
+        }
     }
     MaterialTheme(colorScheme = scheme, typography = musicTypography()) {
         CompositionLocalProvider(LocalPageScroll provides pageScroll, LocalDockGlass provides dockBackdrop, LocalAccountAction provides {if(page!="Account")openSecondary("Account")}, LocalAtmosphereLayer provides atmosphereLayer, LocalPlayerPullOffset provides playerPullOffset, LocalGlassScene provides GlassScene(screenBackdrop, contentOrigin), LocalPopoverGlassBackdrop provides if(popoverOpen) popoverBackdrop else null, LocalGlassPopoverHost provides popoverHost) {
@@ -361,11 +371,31 @@ class MainActivity : ComponentActivity() {
                         dark = dark, dockBackdrop = dockBackdrop)
                     }
                 }, topBar = {
-                    if ((page == "Player" || page == "Library" && libraryDetailActive) && detail == null && media == null) Spacer(Modifier.statusBarsPadding()) else Row(Modifier.fillMaxWidth().statusBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = PagePadding, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (media != null || detail != null || page !in listOf("Home", "Downloads", "Player", "Library", "Explore", "Account", "Settings")) {
-                            GlassControlSurface(Modifier.size(48.dp), dark) { GlassIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Go back", { navigatingBack = true; if (detail != null) detail = null else if (media != null) media = null else closeSecondary() }) }
+                    if ((page == "Player" || page == "Library" && libraryDetailActive) && detail == null && media == null && previewYouTubeVideo == null && previewYouTubePlaylist == null) Spacer(Modifier.statusBarsPadding()) else Row(Modifier.fillMaxWidth().statusBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = PagePadding, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (previewYouTubeVideo != null || previewYouTubePlaylist != null || media != null || detail != null || page !in listOf("Home", "Downloads", "Player", "Library", "Explore", "Account", "Settings")) {
+                            GlassControlSurface(Modifier.size(48.dp), dark) { GlassIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Go back", {
+                                navigatingBack = true
+                                when {
+                                    previewYouTubeVideo != null -> previewYouTubeVideo = null
+                                    previewYouTubePlaylist != null -> previewYouTubePlaylist = null
+                                    detail != null -> detail = null
+                                    media != null -> media = null
+                                    else -> closeSecondary()
+                                }
+                            }) }
                             Spacer(Modifier.width(12.dp))
-                            ScrollingHeaderTitle(if (detail != null) "Download details" else if (media != null) if (media!!.playlist) "Playlist details" else "Media details" else if(page=="Cloud Library") "Online library" else if(page=="Analytics") stringResource(R.string.stats_title) else page, Modifier.weight(1f))
+                            ScrollingHeaderTitle(
+                                when {
+                                    previewYouTubeVideo != null -> "Preview"
+                                    previewYouTubePlaylist != null -> "Playlist"
+                                    detail != null -> "Download details"
+                                    media != null -> if (media!!.playlist) "Playlist details" else "Media details"
+                                    page == "Cloud Library" -> "Online library"
+                                    page == "Analytics" -> stringResource(R.string.stats_title)
+                                    else -> page
+                                },
+                                Modifier.weight(1f)
+                            )
                             if (media != null || detail != null) {
                                 var contextMenu by remember { mutableStateOf(false) }
                                 val item = jobs.find { it.id == detail }
@@ -430,7 +460,7 @@ class MainActivity : ComponentActivity() {
                     val reserveBottom = if (page == "Player" || page == "Player Settings" || keyboardOpen) inset.calculateBottomPadding() else 0.dp
                     val appliedInsets = PaddingValues(top = inset.calculateTopPadding(), bottom = reserveBottom)
                     CompositionLocalProvider(LocalMusicBottomPadding provides if (reserveBottom > 0.dp) 0.dp else inset.calculateBottomPadding()) {
-                    AnimatedContent(targetState = when { detail != null -> "detail"; media != null -> "media"; else -> page }, transitionSpec = { MobileMotion.navigation(initialState, targetState, navigatingBack).using(null) }, label = "Navigation", modifier = Modifier
+                    AnimatedContent(targetState = when { previewYouTubeVideo != null -> "yt-video"; previewYouTubePlaylist != null -> "yt-playlist"; detail != null -> "detail"; media != null -> "media"; else -> page }, transitionSpec = { MobileMotion.navigation(initialState, targetState, navigatingBack).using(null) }, label = "Navigation", modifier = Modifier
                         .padding(appliedInsets).consumeWindowInsets(appliedInsets).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)).imePadding()
                         .fillMaxSize().nestedScroll(pageScroll).captureDockGlass(dockBackdrop, atmosphereLayer, enabled = !keyboardOpen && page != "Player")) { destination ->
                         pageState.SaveableStateProvider(destination) {
@@ -462,7 +492,44 @@ class MainActivity : ComponentActivity() {
                                 onPlay = { MusicPlayback.downloadToPlay.value = it }, onAdd = { id -> scope.launch {
                                     runCatching { MusicRepository.downloadedTracks(id) }.onSuccess { notice = if (it.isEmpty()) "No accessible audio files found" else "Added to your music library" }.onFailure { error = it.message }
                                 } })
-                            "Library" -> MusicLibraryScreen(onDetailChanged = { libraryDetailActive = it }, onPhoneImportChanged = { phoneImportActive = it }, onPlayer = { openPlayer() }, onDownload = { navigatingBack = false; detail = it }, rootRequested = libraryRootRequested, onRootConsumed = { libraryRootRequested = false }, requestedPlaylist = requestedPlaylist, onPlaylistConsumed = { requestedPlaylist = null }, requestedCategory = requestedLibraryCategory, onCategoryConsumed = { requestedLibraryCategory = null }, onOnline = { openSecondary(if(CloudAccount.state.value.userId==null) "Account" else "Cloud Library") }, onSearchChanged = { librarySearchActive = it }, searchRequested = librarySearch, youtubeSearchRequested = youtubeSearchRequested, onSearchConsumed = { librarySearch = false }, onYoutubeSearchConsumed = { youtubeSearchRequested = false }, phoneMusicRequested = phoneMusicRequested, onPhoneMusicConsumed = { phoneMusicRequested = false })
+                            "Library" -> MusicLibraryScreen(onDetailChanged = { libraryDetailActive = it }, onPhoneImportChanged = { phoneImportActive = it }, onPlayer = { openPlayer() }, onDownload = { navigatingBack = false; detail = it }, onPreviewYouTubeVideo = { navigatingBack = false; previewYouTubeVideo = it }, onPreviewYouTubePlaylist = { navigatingBack = false; previewYouTubePlaylist = it }, onOpenDownloads = { navigatingBack = false; previewYouTubeVideo = null; previewYouTubePlaylist = null; detail = null; media = null; page = "Downloads" }, onNotice = { notice = it }, rootRequested = libraryRootRequested, onRootConsumed = { libraryRootRequested = false }, requestedPlaylist = requestedPlaylist, onPlaylistConsumed = { requestedPlaylist = null }, requestedCategory = requestedLibraryCategory, onCategoryConsumed = { requestedLibraryCategory = null }, onOnline = { openSecondary(if(CloudAccount.state.value.userId==null) "Account" else "Cloud Library") }, onSearchChanged = { librarySearchActive = it }, searchRequested = librarySearch, youtubeSearchRequested = youtubeSearchRequested, onSearchConsumed = { librarySearch = false }, onYoutubeSearchConsumed = { youtubeSearchRequested = false }, phoneMusicRequested = phoneMusicRequested, onPhoneMusicConsumed = { phoneMusicRequested = false })
+                            "yt-video" -> previewYouTubeVideo?.let { video ->
+                                YouTubeVideoPreviewScreen(
+                                    result = video,
+                                    onBack = { navigatingBack = true; previewYouTubeVideo = null },
+                                    onQueued = {
+                                        if (Build.VERSION.SDK_INT >= 33 && preferences.notifications) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        notice = if (preferences.autoStart) "Added to download queue" else "Added paused · tap resume to start"
+                                    },
+                                    onOpenDownloads = {
+                                        navigatingBack = false
+                                        previewYouTubeVideo = null
+                                        previewYouTubePlaylist = null
+                                        detail = null
+                                        media = null
+                                        page = "Downloads"
+                                    }
+                                )
+                            }
+                            "yt-playlist" -> previewYouTubePlaylist?.let { pl ->
+                                YouTubePlaylistPreviewScreen(
+                                    result = pl,
+                                    onBack = { navigatingBack = true; previewYouTubePlaylist = null },
+                                    onPreviewTrack = { track -> navigatingBack = false; previewYouTubeVideo = track },
+                                    onQueued = {
+                                        if (Build.VERSION.SDK_INT >= 33 && preferences.notifications) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        notice = if (preferences.autoStart) "Added to download queue" else "Added paused · tap resume to start"
+                                    },
+                                    onOpenDownloads = {
+                                        navigatingBack = false
+                                        previewYouTubeVideo = null
+                                        previewYouTubePlaylist = null
+                                        detail = null
+                                        media = null
+                                        page = "Downloads"
+                                    }
+                                )
+                            }
                             "Player" -> {
                                 val playerPopupProgress by transition.animateFloat(
                                     transitionSpec = { spring(dampingRatio = .9f, stiffness = 700f, visibilityThreshold = .002f) },

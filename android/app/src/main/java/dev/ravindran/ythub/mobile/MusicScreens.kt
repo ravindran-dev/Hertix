@@ -135,15 +135,19 @@ private fun SearchSourceSwitch(youtubeSelected: Boolean, onSelectYouTube: () -> 
 
 private data class LibraryRows(val base: List<LocalTrack>, val tracks: List<LocalTrack>)
 
-/** Keeps the latest results so returning from a song does not search again and lose the place. */
-private object LastYouTubeSearch { var query = ""; var results: List<YouTubeResult> = emptyList() }
+/** Keeps the latest results so returning from a song/preview does not search again and lose the place. */
+private object LastYouTubeSearch {
+    var query = ""
+    var filter = "all"
+    var results: List<YouTubeResult> = emptyList()
+}
 
 /** Scroll position of each library section, stored as section, first row and offset. */
 private val SectionScrollSaver = androidx.compose.runtime.saveable.listSaver<HashMap<String, LazyListState>, Any>(
     save = { states -> states.flatMap { (key, state) -> listOf(key, state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset) } },
     restore = { saved -> HashMap<String, LazyListState>().apply { saved.chunked(3).forEach { (key, row, offset) -> put(key as String, LazyListState(row as Int, offset as Int)) } } })
 
-@Composable internal fun MusicLibraryScreen(onDetailChanged: (Boolean) -> Unit = {}, onPhoneImportChanged: (Boolean) -> Unit = {}, onPlayer: () -> Unit, onDownload: (String) -> Unit, rootRequested: Boolean = false, onRootConsumed: () -> Unit = {}, requestedPlaylist: String? = null, onPlaylistConsumed: () -> Unit = {}, requestedCategory: String? = null, onCategoryConsumed: () -> Unit = {}, searchRequested: Boolean = false, youtubeSearchRequested: Boolean = false, onSearchChanged: (Boolean) -> Unit = {}, onOnline: () -> Unit = {}, onSearchConsumed: () -> Unit = {}, onYoutubeSearchConsumed: () -> Unit = {}, phoneMusicRequested: Boolean = false, onPhoneMusicConsumed: () -> Unit = {}) {
+@Composable internal fun MusicLibraryScreen(onDetailChanged: (Boolean) -> Unit = {}, onPhoneImportChanged: (Boolean) -> Unit = {}, onPlayer: () -> Unit, onDownload: (String) -> Unit, onPreviewYouTubeVideo: (YouTubeResult) -> Unit = {}, onPreviewYouTubePlaylist: (YouTubeResult) -> Unit = {}, onOpenDownloads: () -> Unit = {}, onNotice: (String) -> Unit = {}, rootRequested: Boolean = false, onRootConsumed: () -> Unit = {}, requestedPlaylist: String? = null, onPlaylistConsumed: () -> Unit = {}, requestedCategory: String? = null, onCategoryConsumed: () -> Unit = {}, searchRequested: Boolean = false, youtubeSearchRequested: Boolean = false, onSearchChanged: (Boolean) -> Unit = {}, onOnline: () -> Unit = {}, onSearchConsumed: () -> Unit = {}, onYoutubeSearchConsumed: () -> Unit = {}, phoneMusicRequested: Boolean = false, onPhoneMusicConsumed: () -> Unit = {}) {
     val libraryFlow = remember { MusicRepository.state.map { it.copy(queue = emptyList(), queueIndex = 0, position = 0, repeat = 0, shuffle = false) }.distinctUntilChanged() }
     val state by libraryFlow.collectAsStateWithLifecycle(initialValue = remember { MusicRepository.state.value })
     val scanning by MusicRepository.scanning.collectAsStateWithLifecycle()
@@ -161,10 +165,16 @@ private val SectionScrollSaver = androidx.compose.runtime.saveable.listSaver<Has
     val searchPrefs = remember(context) { context.getSharedPreferences("ythub-search-history", android.content.Context.MODE_PRIVATE) }
     var recentSearches by remember { mutableStateOf(searchPrefs.getString("queries", "").orEmpty().split('\n').filter { it.isNotBlank() }) }
     var youtubeMode by rememberSaveable { mutableStateOf(true) }
-    var youtubeResults by remember { mutableStateOf(LastYouTubeSearch.results.takeIf { LastYouTubeSearch.query == query.trim() }.orEmpty()) }
+    var youtubeFilter by rememberSaveable { mutableStateOf("all") }
+    var youtubeResults by remember { mutableStateOf(LastYouTubeSearch.results.takeIf { LastYouTubeSearch.query == query.trim() && LastYouTubeSearch.filter == youtubeFilter }.orEmpty()) }
     var youtubeError by remember { mutableStateOf("") }
     var youtubeLoading by remember { mutableStateOf(false) }
-    var downloadingYouTube by remember { mutableStateOf<String?>(null) }
+    var pendingYouTubeIds by remember { mutableStateOf(setOf<String>()) }
+    val downloadJobs by DownloadStore.items.collectAsStateWithLifecycle()
+    val downloadJobsByKey = remember(downloadJobs) {
+        downloadJobs.groupBy { normalizeYouTubeKey(it.media.url) }
+            .mapValues { (_, list) -> list.firstOrNull { !it.terminal } ?: list.first() }
+    }
     var category by rememberSaveable { mutableStateOf("Overview") }
     var sort by rememberSaveable { mutableStateOf("Recently added") }
     var source by rememberSaveable { mutableStateOf("All sources") }
@@ -221,13 +231,20 @@ private val SectionScrollSaver = androidx.compose.runtime.saveable.listSaver<Has
         searchOpened = searching
         if (opening) { listState.scrollToItem(0); withFrameNanos { }; searchFocus.requestFocus() }
     }
-    LaunchedEffect(query, youtubeMode) {
-        if (!youtubeMode || query.trim().length < 2) { youtubeResults = emptyList(); youtubeError = ""; youtubeLoading = false }
-        else if (LastYouTubeSearch.query == query.trim() && LastYouTubeSearch.results.isNotEmpty()) { youtubeResults = LastYouTubeSearch.results; youtubeError = ""; youtubeLoading = false }
+    LaunchedEffect(query, youtubeMode, youtubeFilter) {
+        val trimmed = query.trim()
+        if (!youtubeMode || trimmed.length < 2) { youtubeResults = emptyList(); youtubeError = ""; youtubeLoading = false }
+        else if (LastYouTubeSearch.query == trimmed && LastYouTubeSearch.filter == youtubeFilter && LastYouTubeSearch.results.isNotEmpty()) { youtubeResults = LastYouTubeSearch.results; youtubeError = ""; youtubeLoading = false }
         else {
+            delay(280)
             youtubeLoading = true
             youtubeError = ""
-            try { val asked = query.trim(); youtubeResults = searchYouTube(asked); LastYouTubeSearch.query = asked; LastYouTubeSearch.results = youtubeResults }
+            try {
+                youtubeResults = searchYouTube(trimmed, youtubeFilter)
+                LastYouTubeSearch.query = trimmed
+                LastYouTubeSearch.filter = youtubeFilter
+                LastYouTubeSearch.results = youtubeResults
+            }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { youtubeResults = emptyList(); youtubeError = youtubeSearchErrorMessage(e.message) }
             finally { youtubeLoading = false }
@@ -253,21 +270,25 @@ private val SectionScrollSaver = androidx.compose.runtime.saveable.listSaver<Has
         when { playlistId != null -> playlistId = null; group != null -> group = null; searching -> { searching = false; query = "" }; else -> category = "Overview" }
     }
     fun enqueueYouTubeAudio(result: YouTubeResult) {
-        if (downloadingYouTube != null) return
-        downloadingYouTube = result.id
+        if (result.id in pendingYouTubeIds) return
+        if (result.type == "playlist") {
+            // Open playlist preview so the user can witness all tracks before downloading.
+            onPreviewYouTubePlaylist(result)
+            return
+        }
+        pendingYouTubeIds = pendingYouTubeIds + result.id
         scope.launch {
             try {
-                val isPlaylist = result.type == "playlist"
-                val media = DownloadStore.analyze(result.url, isPlaylist)
-                check(!isPlaylist || media.playlist && media.entries.isNotEmpty()) { "YouTube did not return any downloadable playlist tracks. Open the playlist and try again." }
-                val id = DownloadStore.enqueue(media, true, DownloadStore.prefs.value.audioQuality)
-                onDownload(id)
+                // Single songs enqueue instantly from search metadata without blocking other downloads or leaving search!
+                val media = youtubeResultToMediaInfo(result)
+                DownloadStore.enqueueWhenReady(media, true, DownloadStore.prefs.value.audioQuality)
+                onNotice("Queued “${result.title.take(36)}”")
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 MusicRepository.message.value = error.message ?: "Could not add this item to downloads"
             } finally {
-                downloadingYouTube = null
+                pendingYouTubeIds = pendingYouTubeIds - result.id
             }
         }
     }
@@ -373,6 +394,20 @@ private val SectionScrollSaver = androidx.compose.runtime.saveable.listSaver<Has
                 } }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focusManager.clearFocus() }))
             if (searching) SearchSourceSwitch(youtubeSelected = youtubeMode, onSelectYouTube = { youtubeMode = true }, onSelectLibrary = { youtubeMode = false })
+            if (searching && youtubeMode) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("all" to "All", "songs" to "Songs", "videos" to "Videos", "playlists" to "Playlists").forEach { (key, label) ->
+                        FilterChip(
+                            selected = youtubeFilter == key,
+                            onClick = { youtubeFilter = key },
+                            label = { Text(label, maxLines = 1) }
+                        )
+                    }
+                }
+            }
 
             }
         }
@@ -393,11 +428,37 @@ private val SectionScrollSaver = androidx.compose.runtime.saveable.listSaver<Has
         }
         if (searching && searchQuery.isNotBlank()) {
             if (youtubeMode) {
+                val activeQueueCount = downloadJobs.count { !it.terminal }
+                val downloadingNowCount = downloadJobs.count { it.working }
+                if (activeQueueCount > 0) item {
+                    GlassControlSurface(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpenDownloads),
+                        shape = RoundedCornerShape(16.dp),
+                        tintAlpha = .26f
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Downloading, null, tint = MobileUi.accent, modifier = Modifier.size(19.dp))
+                            Text(
+                                if (downloadingNowCount > 0) "$downloadingNowCount downloading · ${activeQueueCount - downloadingNowCount} queued"
+                                else "$activeQueueCount in download queue",
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text("View", style = MaterialTheme.typography.labelLarge, color = MobileUi.accent, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
                 item {
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.ui_youtube_results), style = MaterialTheme.typography.titleMedium)
-                            Text(if (youtubeLoading) "Searching securely…" else "${youtubeResults.size} ${if (youtubeResults.size == 1) "result" else "results"} · Open online or save audio",
+                            Text(if (youtubeLoading) "Searching YouTube Music…" else "${youtubeResults.size} ${if (youtubeResults.size == 1) "result" else "results"} · Tap to preview, or queue multiple",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (youtubeLoading) CircularProgressIndicator(Modifier.size(19.dp), color = MobileUi.accent, strokeWidth = 2.dp)
@@ -421,31 +482,168 @@ private val SectionScrollSaver = androidx.compose.runtime.saveable.listSaver<Has
                     }
                 }
                 itemsIndexed(youtubeResults, key = { _, r -> "youtube-${r.type}-${r.id}" }) { _, result ->
-                    GlassControlSurface(Modifier.fillMaxWidth().padding(vertical = 3.dp), shape = RoundedCornerShape(22.dp), flexible = false, tintAlpha = .25f) {
-                        Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                    val isPlaylist = result.type == "playlist"
+                    val isVideoOrSong = result.type == "video"
+                    val existingJob = downloadJobsByKey[normalizeYouTubeKey(result.url)]
+                    val isPendingAdd = result.id in pendingYouTubeIds
+                    val isActiveJob = existingJob != null && !existingJob.terminal
+                    val isDoneJob = existingJob?.state == "Completed"
+                    GlassControlSurface(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable {
+                                when {
+                                    isPlaylist -> onPreviewYouTubePlaylist(result)
+                                    isVideoOrSong -> onPreviewYouTubeVideo(result)
+                                    else -> openYouTubeLink(context, result.url)
+                                }
+                            },
+                        shape = RoundedCornerShape(22.dp),
+                        flexible = false,
+                        tintAlpha = .25f
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(104.dp, 76.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                                    AsyncImage(result.thumbnail, "${result.title} thumbnail", Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                    Surface(Modifier.align(Alignment.BottomStart).padding(5.dp), color = Color.Black.copy(alpha = .78f), shape = RoundedCornerShape(7.dp)) {
-                                        Text(result.type.uppercase(), Modifier.padding(horizontal = 7.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
+                                Box(
+                                    Modifier
+                                        .size(width = if (isPlaylist) 88.dp else 128.dp, height = if (isPlaylist) 88.dp else 72.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                ) {
+                                    AsyncImage(
+                                        model = highResYouTubeThumb(result.thumbnail, 480),
+                                        contentDescription = "${result.title} thumbnail",
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                    )
+                                    if (isVideoOrSong) {
+                                        Box(
+                                            Modifier
+                                                .align(Alignment.Center)
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = .52f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                        }
+                                    } else if (isPlaylist) {
+                                        Surface(
+                                            Modifier.align(Alignment.BottomEnd).padding(5.dp),
+                                            color = Color.Black.copy(alpha = .78f),
+                                            shape = RoundedCornerShape(7.dp)
+                                        ) {
+                                            Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Icon(Icons.Rounded.PlaylistPlay, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                                Text(result.itemCountText.ifBlank { "LIST" }, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                    if (isVideoOrSong && result.durationSeconds > 0L) {
+                                        Surface(
+                                            Modifier.align(Alignment.BottomEnd).padding(5.dp),
+                                            color = Color.Black.copy(alpha = .80f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(durationLabel(result.durationSeconds), Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
+                                        }
                                     }
                                 }
                                 Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(result.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp)
-                                    Text(result.channel.ifBlank { "YouTube channel" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        Icon(Icons.Rounded.Public, null, Modifier.size(13.dp), tint = MobileUi.accent)
-                                        Text(stringResource(R.string.ui_online_source_metadata_only), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(result.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp)
+                                    Text(result.channel.ifBlank { if (isPlaylist) "YouTube Music Playlist" else "YouTube" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(
+                                            color = MobileUi.accent.copy(alpha = .14f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                result.badge.ifBlank { result.type.uppercase() },
+                                                Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MobileUi.accent,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        val extraMeta = if (isPlaylist) result.itemCountText else result.viewsText
+                                        if (extraMeta.isNotBlank()) {
+                                            Text(extraMeta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                 }
                             }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedButton(onClick = { openYouTubeLink(context, result.url) }, modifier = Modifier.weight(1f).heightIn(min = 44.dp), shape = RoundedCornerShape(15.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)) {
-                                    Icon(Icons.Rounded.OpenInNew, null, Modifier.size(17.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.ui_open), maxLines = 1, softWrap = false)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (isVideoOrSong) {
+                                    OutlinedButton(
+                                        onClick = { onPreviewYouTubeVideo(result) },
+                                        modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.PlayCircle, null, Modifier.size(17.dp)); Spacer(Modifier.width(5.dp))
+                                        Text("Preview", maxLines = 1, softWrap = false)
+                                    }
+                                    Button(
+                                        onClick = { enqueueYouTubeAudio(result) },
+                                        modifier = Modifier.weight(1.15f).heightIn(min = 42.dp),
+                                        enabled = !isPendingAdd && !isActiveJob,
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            when {
+                                                isDoneJob -> Icons.Rounded.CheckCircle
+                                                isPendingAdd || isActiveJob -> Icons.Rounded.Downloading
+                                                else -> Icons.Rounded.Download
+                                            },
+                                            null, Modifier.size(17.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            when {
+                                                isPendingAdd -> "Adding…"
+                                                existingJob?.state == "Downloading" -> "${existingJob.progress.toInt()}%"
+                                                isActiveJob -> "Queued"
+                                                isDoneJob -> "Saved"
+                                                else -> "Queue MP3"
+                                            },
+                                            maxLines = 1, softWrap = false
+                                        )
+                                    }
+                                } else if (isPlaylist) {
+                                    Button(
+                                        onClick = { onPreviewYouTubePlaylist(result) },
+                                        modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.QueueMusic, null, Modifier.size(17.dp)); Spacer(Modifier.width(6.dp))
+                                        Text(if (isActiveJob) "Queued · View tracks" else "View playlist", maxLines = 1, softWrap = false)
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { openYouTubeLink(context, result.url) },
+                                        modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.OpenInNew, null, Modifier.size(17.dp)); Spacer(Modifier.width(6.dp))
+                                        Text(stringResource(R.string.ui_open), maxLines = 1, softWrap = false)
+                                    }
                                 }
-                                if (result.type == "video" || result.type == "playlist") Button(onClick = { enqueueYouTubeAudio(result) }, modifier = Modifier.weight(1.15f).heightIn(min = 44.dp), enabled = downloadingYouTube == null, shape = RoundedCornerShape(15.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)) {
-                                        Icon(if (downloadingYouTube == result.id) Icons.Rounded.Downloading else Icons.Rounded.Download, null, Modifier.size(17.dp)); Spacer(Modifier.width(6.dp)); Text(if (downloadingYouTube == result.id) "Preparing" else if (result.type == "playlist") "Download playlist" else "Save audio", maxLines = 1, softWrap = false)
+                                IconButton(
+                                    onClick = { openYouTubeLink(context, result.url) },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.Rounded.OpenInNew, "Open on YouTube", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
+                            }
+                            if (isActiveJob && existingJob != null) {
+                                LinearProgressIndicator(
+                                    progress = { (existingJob.progress / 100f).coerceIn(0.03f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+                                )
                             }
                         }
                     }

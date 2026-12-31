@@ -1,3 +1,17 @@
+Hertix 1.0.31
+
+New
+- Redesigned YouTube search results with crisp widescreen video thumbnails, duration badges, views, song/video/playlist labels, and filter chips (All, Songs, Videos, Playlists).
+- Video preview page with live audio playback: tap any video or song in search (or inside a playlist) to preview it with video and audio before downloading. Includes play/pause, mute/unmute, seek bar, format (MP3/MP4) and quality selection.
+- YouTube Music-style playlist preview: tap any playlist to see its artwork, track count, total duration, and full numbered track list before downloading. Preview any track, queue individual songs, or multi-select tracks.
+- Instant parallel download queueing: queue multiple songs back-to-back while searching without waiting for previous downloads or leaving the search screen, with a live queue banner and per-song progress badges.
+
+Fixed
+- Fixed Back navigation from About after visiting App Updates.
+- Removed the single-download lock that prevented adding another song while one was preparing.
+
+Your library, playlists, favorites and play history are kept.
+
 Hertix 1.0.30
 
 - New Hertix logo: an H made of two music notes. It is on the app icon, startup screen, Home header, widgets, notifications, Quick Settings tile and recap cards.
