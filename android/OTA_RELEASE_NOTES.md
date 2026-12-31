@@ -1,3 +1,14 @@
+Hertix 1.0.32
+
+New
+- Generated YouTube Music mixes now open as a selectable track list, with 50 songs loaded from the matching seed song's radio queue.
+- Select individual songs or use Select all before downloading from a playlist preview.
+
+Fixed
+- Generated mixes no longer fall through to yt-dlp's unviewable playlist error.
+
+Your library, playlists, favorites and play history are kept.
+
 Hertix 1.0.31
 
 New

@@ -161,6 +161,65 @@ internal suspend fun fetchYouTubePlaylist(urlOrId: String, fallback: YouTubeResu
     parseYouTubePlaylistBrowse(root, playlistId, fallback)
 }
 
+/** Resolve YouTube Music's generated RD mixes through their seed song's radio queue. */
+internal suspend fun fetchYouTubeRadioPlaylist(fallback: YouTubeResult): YouTubePlaylistPreview = withContext(Dispatchers.IO) {
+    val searchText = listOf(fallback.title, fallback.channel).filter(String::isNotBlank).joinToString(" ")
+    val titleKey = normalizeRadioTitle(fallback.title)
+    val candidates = searchYouTube(searchText, "songs")
+    val seed = candidates.firstOrNull { normalizeRadioTitle(it.title) == titleKey }
+        ?: candidates.firstOrNull {
+            val candidateTitle = normalizeRadioTitle(it.title)
+            candidateTitle.contains(titleKey) || titleKey.contains(candidateTitle)
+        }
+        ?: error("Could not find the song behind this YouTube mix.")
+
+    val radioId = "RDAMVM${seed.id}"
+    val root = youTubeMusic(
+        "next",
+        JSONObject()
+            .put("videoId", seed.id)
+            .put("playlistId", radioId)
+            .put("isAudioOnly", true),
+    )
+    val rows = mutableListOf<JSONObject>()
+    collectObjects(root, "playlistPanelVideoRenderer", rows)
+    val seen = HashSet<String>()
+    val tracks = rows.mapNotNull { row ->
+        val videoId = row.optString("videoId")
+        val title = row.optJSONObject("title")?.let(::rendererText).orEmpty().trim()
+        if (videoId.isBlank() || title.isBlank() || !seen.add(videoId)) return@mapNotNull null
+        val thumbs = findArray(row, "thumbnails")
+        val thumbnail = (0 until thumbs.length()).mapNotNull { thumbs.optJSONObject(it)?.optString("url") }
+            .lastOrNull { it.startsWith("http") }.orEmpty()
+        val channel = row.optJSONObject("shortBylineText")?.let(::rendererText)
+            ?: row.optJSONObject("longBylineText")?.let(::rendererText)
+            ?: ""
+        val duration = row.optJSONObject("lengthText")?.let(::rendererText)?.let(::parseDurationSeconds) ?: 0L
+        YouTubeResult(
+            id = videoId,
+            type = "video",
+            title = title,
+            channel = channel,
+            thumbnail = highResYouTubeThumb(thumbnail, 360),
+            url = "https://music.youtube.com/watch?v=$videoId",
+            durationSeconds = duration,
+            badge = "SONG",
+        )
+    }
+    check(tracks.isNotEmpty()) { "YouTube did not return tracks for this mix." }
+    YouTubePlaylistPreview(
+        id = radioId,
+        title = fallback.title,
+        channel = fallback.channel,
+        thumbnail = highResYouTubeThumb(fallback.thumbnail, 720),
+        itemCountText = "${tracks.size} tracks",
+        url = "https://music.youtube.com/playlist?list=$radioId",
+        tracks = tracks,
+    )
+}
+
+private fun normalizeRadioTitle(value: String): String = value.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
+
 internal fun parseYouTubePlaylistBrowse(root: JSONObject, playlistId: String, fallback: YouTubeResult? = null): YouTubePlaylistPreview {
     val headerList = mutableListOf<JSONObject>()
     collectObjects(root, "musicResponsiveHeaderRenderer", headerList)

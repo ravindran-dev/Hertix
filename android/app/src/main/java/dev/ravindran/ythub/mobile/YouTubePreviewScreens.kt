@@ -628,32 +628,39 @@ internal fun YouTubePlaylistPreviewScreen(
                 preview = fast
                 if (playlistName.isBlank()) playlistName = fast.title
             } else {
-                // Fallback to yt-dlp flat-playlist if WEB_REMIX browse returned empty
-                val analyzed = DownloadStore.analyze(result.url, true)
-                check(analyzed.entries.isNotEmpty()) { "No tracks were found in this playlist." }
-                val fallbackTracks = analyzed.entries.map { entry ->
-                    val entryKey = normalizeYouTubeKey(entry.url).removePrefix("v:")
-                    YouTubeResult(
-                        id = entryKey,
-                        type = "video",
-                        title = entry.title,
-                        channel = entry.channel,
-                        thumbnail = highResYouTubeThumb(entry.thumbnail, 360),
-                        url = entry.url,
-                        durationSeconds = entry.duration,
-                        badge = "SONG"
+                val playlistId = parsePlaylistId(result.url)
+                if (fast != null && playlistId.startsWith("RD")) {
+                    val radio = fetchYouTubeRadioPlaylist(result)
+                    preview = radio
+                    if (playlistName.isBlank()) playlistName = radio.title
+                } else {
+                    // Fallback to yt-dlp flat-playlist if WEB_REMIX browse returned empty
+                    val analyzed = DownloadStore.analyze(result.url, true)
+                    check(analyzed.entries.isNotEmpty()) { "No tracks were found in this playlist." }
+                    val fallbackTracks = analyzed.entries.map { entry ->
+                        val entryKey = normalizeYouTubeKey(entry.url).removePrefix("v:")
+                        YouTubeResult(
+                            id = entryKey,
+                            type = "video",
+                            title = entry.title,
+                            channel = entry.channel,
+                            thumbnail = highResYouTubeThumb(entry.thumbnail, 360),
+                            url = entry.url,
+                            durationSeconds = entry.duration,
+                            badge = "SONG"
+                        )
+                    }
+                    preview = YouTubePlaylistPreview(
+                        id = parsePlaylistId(result.url).ifBlank { result.id },
+                        title = analyzed.title.ifBlank { result.title },
+                        channel = analyzed.channel.ifBlank { result.channel },
+                        thumbnail = highResYouTubeThumb(analyzed.thumbnail.ifBlank { result.thumbnail }, 720),
+                        itemCountText = "${fallbackTracks.size} tracks",
+                        url = result.url,
+                        tracks = fallbackTracks
                     )
+                    if (playlistName.isBlank()) playlistName = analyzed.title.ifBlank { result.title }
                 }
-                preview = YouTubePlaylistPreview(
-                    id = parsePlaylistId(result.url).ifBlank { result.id },
-                    title = analyzed.title.ifBlank { result.title },
-                    channel = analyzed.channel.ifBlank { result.channel },
-                    thumbnail = highResYouTubeThumb(analyzed.thumbnail.ifBlank { result.thumbnail }, 720),
-                    itemCountText = "${fallbackTracks.size} tracks",
-                    url = result.url,
-                    tracks = fallbackTracks
-                )
-                if (playlistName.isBlank()) playlistName = analyzed.title.ifBlank { result.title }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
